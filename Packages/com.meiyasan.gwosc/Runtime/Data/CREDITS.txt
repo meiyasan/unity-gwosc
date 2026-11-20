@@ -1,0 +1,5 @@
+EarthLand.png: land (white) and sea (black) on a plate carree map, 2048 x 1024, longitude -180 at the left, north at the
+top. Drawn from Natural Earth's 1:50m land polygons (naturalearthdata.com), which are in the public domain.
+
+GW150914-*.txt: Gravitational Wave Open Science Center (gwosc.org), data of figure 1 of Abbott et al., PRL 116, 061102
+(2016); CC BY 4.0.

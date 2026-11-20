@@ -1,0 +1,25 @@
+{
+  "name": "com.meiyasan.gwosc",
+  "version": "0.1.0",
+  "displayName": "GWOSC",
+  "unity": "6000.3",
+  "description": "Gravitational-wave mergers from the GWOSC catalogue, played in Unity: two bodies closing in on a sheet of spacetime, the wave they send against time, its sound, the detectors on Earth with their arms and antenna patterns, and the population of events to pick from.",
+  "author": {
+    "name": "Marco Meyer-Conde"
+  },
+  "keywords": [
+    "gravitational waves",
+    "GWOSC",
+    "LIGO",
+    "Virgo",
+    "KAGRA",
+    "merger",
+    "black hole",
+    "neutron star"
+  ],
+  "dependencies": {
+    "com.unity.modules.audio": "1.0.0",
+    "com.unity.modules.imageconversion": "1.0.0",
+    "com.unity.modules.uielements": "1.0.0"
+  }
+}

@@ -1,0 +1,659 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Gwosc
+{
+    /// <summary>
+    /// The merger's panel, plots and view: the event and the view chosen, the clock's speed and time read out (so the
+    /// slow motion is seen to be meant), the strain drawn as the clock passes it, names on what is shown, and the
+    /// camera: a drag turns it round the view's centre (caught by the straight views of <see cref="snap"/>), the wheel
+    /// brings it nearer, Move slides it. Tab hides the panels.
+    /// </summary>
+    [RequireComponent(typeof(UIDocument)), ExecuteAlways]
+    public class MergerHud : MonoBehaviour, ISimHud, ISimView
+    {
+        [SerializeField] MergerDirector director;
+        [SerializeField] StyleSheet styleSheet;
+        [Tooltip("The straight views the turning view locks onto.")] public SimViewSnap snap = new();
+
+        SimViewTools tools;
+        Camera cam;
+        VisualElement screen, panel, plots, canvas;
+        Label speed, time, caption, card, legend, fetchNote;
+        VisualElement bar; Button pause, next, loop, fast;
+        Slider seek; Label seekValue;
+        string barShown = "";
+        string status = "", shown = "", catalogue;
+        List<string> catalogues, eventNames;
+        bool asked;
+        readonly List<Label> tags = new(), rowTitles = new();
+        int rowsShown = -1;
+        float yaw, pitch, zoom = 1f;
+        Vector3 slide, lastPointer;
+
+        /// <summary>A catalogue's name as read: "GWTC-3-confident" is "GWTC-3 (confident)", "O4_Discovery_Papers" is "O4 Discovery Papers".</summary>
+        public static string Readable(string catalogue)
+        {
+            if (string.IsNullOrEmpty(catalogue)) return "";
+            foreach (string kind in new[] { "confident", "marginal", "auxiliary" })
+                if (catalogue.EndsWith("-" + kind, StringComparison.OrdinalIgnoreCase)) return catalogue.Substring(0, catalogue.Length - kind.Length - 1).Replace('_', ' ') + " (" + kind + ")";
+            return catalogue.Replace('_', ' ');
+        }
+
+        // A list with its name before it, on one row.
+        static VisualElement Picker(string name, DropdownField list)
+        {
+            var row = El("pick-row");
+            var label = Lbl(name, "pick-name");
+            row.Add(label); row.Add(list);
+            return row;
+        }
+
+        public void Wire(MergerDirector d, StyleSheet sheet) { director = d; styleSheet = sheet; }
+
+        void OnEnable()
+        {
+            var root = GetComponent<UIDocument>().rootVisualElement;
+            if (root == null || director == null) return;
+            root.Clear(); tags.Clear(); rowTitles.Clear(); rowsShown = -1;
+            if (styleSheet != null) root.styleSheets.Add(styleSheet);
+            screen = new VisualElement { pickingMode = PickingMode.Ignore };
+            screen.AddToClassList("hud");
+            screen.style.position = Position.Absolute; screen.style.left = 0; screen.style.top = 0; screen.style.right = 0; screen.style.bottom = 0;
+            tools ??= new SimViewTools(true, SimViewTool.Rotate, "Select: drag to turn the view");
+            screen.Add(tools.Strip);
+            // (Never hidden: the wave against time is what the merger is read by.)
+            plots = El("panel", "plots", SimHudBar.KeepClass);
+            var head = El("plot-head");
+            caption = Lbl("", "caption"); head.Add(caption);
+            bar = El("seg"); head.Add(bar);
+            plots.Add(head);
+            Transport();
+            canvas = El("canvas");
+            canvas.generateVisualContent += Draw;
+            // A click or a drag on the strip puts the clock there: back to any moment, or on.
+            canvas.tooltip = "Click or drag: go to that moment";
+            canvas.RegisterCallback<PointerDownEvent>(e => { if (e.button != 0) return; scrubbing = true; canvas.CapturePointer(e.pointerId); Scrub(e.localPosition.x); e.StopPropagation(); });
+            canvas.RegisterCallback<PointerMoveEvent>(e => { if (scrubbing) Scrub(e.localPosition.x); });
+            canvas.RegisterCallback<PointerUpEvent>(e => { if (!scrubbing) return; scrubbing = false; canvas.ReleasePointer(e.pointerId); });
+            canvas.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
+            legend = Lbl("", "legend-line"); legend.style.top = 0; canvas.Add(legend);
+            plots.Add(canvas);
+            screen.Add(plots);
+            card = Lbl("", "card"); screen.Add(card);
+            root.Add(screen);
+            cam = Camera.main;
+            Build();
+        }
+
+        // The left panel, made again when the event, the view, the observatory or the pause changes.
+        void Build()
+        {
+            // It scrolls when it is taller than the view (an event fetched adds its lines), and keeps its place
+            // when made again.
+            Vector2 scrolled = (panel as ScrollView)?.scrollOffset ?? Vector2.zero;
+            panel?.RemoveFromHierarchy();
+            var scroll = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
+            foreach (var c in new[] { "panel", "side", "left" }) scroll.AddToClassList(c);
+            panel = scroll;
+            panel.style.bottom = StyleKeyword.Auto; panel.style.maxHeight = Length.Percent(96f);
+            if (scrolled != Vector2.zero) scroll.schedule.Execute(() => scroll.scrollOffset = scrolled);
+            panel.Add(Lbl(director.EventName, "group"));
+            panel.Add(Lbl(director.About, "note"));
+            var events = El("preset-row", "events"); events.style.flexWrap = Wrap.Wrap;
+            // The two events told in full, and any fetched by its name since, a button each (up and down arrows go
+            // through them); a long name by its date alone. The others of the list come by typing their name below.
+            for (int i = 0; i < director.EventCount; i++)
+            {
+                if (!director.ShownAt(i)) continue;
+                int which = i; string full = director.NameAt(i); int cut = full.IndexOf('_');
+                var b = Btn(cut > 0 ? full.Substring(0, cut) : full, director.EventIndex == i, () => director.PickAt(which));
+                b.tooltip = full;
+                events.Add(b);
+            }
+            panel.Add(events);
+            // Any event of GWOSC's catalogue by its name: its masses, distance and observatories are fetched.
+            // GWOSC's catalogues and the events of the one chosen, from its public API: an event chosen is fetched
+            // (its masses, distance and detectors) and shown.
+            panel.Add(Lbl("OTHER EVENTS FROM GWOSC", "section"));
+            // Every event as one picture, to choose from: opened over the view.
+            var all = El("preset-row");
+            all.Add(Btn("Population: every event on one picture", false, OpenPopulation));
+            panel.Add(all);
+            // First the catalogue, then one of its events: each a named row, the list's text saying what to do next.
+            var shownNames = new List<string>();
+            if (catalogues != null) foreach (string c in catalogues) shownNames.Add(Readable(c));
+            var cat = new DropdownField(shownNames, -1);
+            cat.AddToClassList("dropdown");
+            cat.SetValueWithoutNotify(catalogue != null ? Readable(catalogue) : catalogues == null ? (Application.isPlaying ? "Loading the catalogues..." : "Loaded in Play") : $"Choose one of {catalogues.Count} catalogues");
+            cat.SetEnabled(catalogues != null && catalogues.Count > 0);
+            cat.RegisterValueChangedCallback(e =>
+            {
+                int i = shownNames.IndexOf(e.newValue);
+                if (catalogues == null || i < 0) return;
+                catalogue = catalogues[i]; eventNames = null; shown = "";
+                StartCoroutine(GwoscCatalog.Events(catalogue, Say, names => { eventNames = names; shown = ""; }));
+            });
+            panel.Add(Picker("1. Catalogue", cat));
+            var pick = new DropdownField(eventNames ?? new List<string>(), -1);
+            pick.AddToClassList("dropdown");
+            pick.SetValueWithoutNotify(eventNames != null && eventNames.Contains(director.EventName) ? director.EventName : catalogue == null ? "Choose a catalogue first" : eventNames == null ? "Loading its events..." : $"Choose one of {eventNames.Count} events");
+            pick.SetEnabled(eventNames != null && eventNames.Count > 0);
+            pick.RegisterValueChangedCallback(e =>
+            {
+                if (eventNames == null || !eventNames.Contains(e.newValue)) return;
+                StartCoroutine(GwoscCatalog.Fetch(e.newValue, Say, found => director.Use(found)));
+            });
+            panel.Add(Picker("2. Event", pick));
+            fetchNote = Lbl(status, "note"); panel.Add(fetchNote);
+            // The event's parameter estimates, from its entry: the preferred one first; another may be chosen.
+            var fetchedNow = director.Fetched;
+            if (fetchedNow != null && fetchedNow.estimates != null && fetchedNow.estimates.Count > 0)
+            {
+                panel.Add(Lbl("Parameter estimate (pipeline):", "note"));
+                var labels = new List<string>();
+                for (int i = 0; i < fetchedNow.estimates.Count; i++) { string label = fetchedNow.estimates[i].Label; labels.Add(labels.Contains(label) ? $"{label} [{i + 1}]" : label); }
+                var estimate = new DropdownField(labels, Mathf.Clamp(fetchedNow.estimate, 0, labels.Count - 1));
+                estimate.AddToClassList("dropdown");
+                estimate.RegisterValueChangedCallback(e => { int i = labels.IndexOf(e.newValue); if (i >= 0) director.Estimate(i); });
+                panel.Add(estimate);
+            }
+            if (Application.isPlaying && catalogues == null && !asked) { asked = true; StartCoroutine(GwoscCatalog.Catalogues(Say, names => { catalogues = names; shown = ""; })); }
+            panel.Add(Lbl("VIEW", "section"));
+            var views = El("preset-row", "seg"); views.style.flexWrap = Wrap.Wrap;
+            string[] names = { "Merger", "Earth", "Interferometer", "Tones" };
+            foreach (MergerStage s in Enum.GetValues(typeof(MergerStage))) { var view = s; views.Add(Btn(names[(int)s], director.stage == s, () => director.View(view))); }
+            panel.Add(views);
+            var auto = new Toggle("Go to the next view automatically") { value = director.autoAdvance };
+            auto.AddToClassList("toggle");
+            auto.RegisterValueChangedCallback(e => director.autoAdvance = e.newValue);
+            panel.Add(auto);
+            panel.Add(Lbl("SOUND", "section"));
+            var live = new Toggle("Play the sound of the wave") { value = director.soundAsItPlays };
+            live.AddToClassList("toggle");
+            live.RegisterValueChangedCallback(e => director.soundAsItPlays = e.newValue);
+            panel.Add(live);
+            var pitches = El("preset-row", "seg");
+            foreach (int p in new[] { 1, 2, 4 }) { int k = p; pitches.Add(Btn(p == 1 ? "Real pitch" : $"x {p}", director.pitch == p, () => director.pitch = k)); }
+            panel.Add(pitches);
+            // (The sheet's colour is set in the Inspector, on the director: not a thing to choose while watching.)
+            panel.Add(Lbl("TIME", "section"));
+            speed = Lbl("", "readout"); panel.Add(speed);
+            // The pace, a cursor from twenty times slower to four times faster (by powers: the middle is about a half).
+            var paceRow = El("slider-row");
+            paceRow.Add(Lbl("Speed", "slider-name"));
+            var pace = new Slider(Mathf.Log10(0.05f), Mathf.Log10(4f)) { value = Mathf.Log10(Mathf.Clamp(director.pace, 0.05f, 4f)) };
+            pace.AddToClassList("slider");
+            Func<float, string> said = v => v >= 0.995f ? $"x {v:0.#}" : $"1/{1f / v:0.#}";
+            var paceValue = Lbl(said(director.pace), "slider-value");
+            // Marks on it at the round speeds, which catch the cursor when it comes near one.
+            float[] stops = { 0.05f, 0.1f, 0.25f, 0.5f, 1f, 2f, 4f };
+            pace.RegisterValueChangedCallback(e =>
+            {
+                float v = e.newValue;
+                foreach (float stop in stops) if (Mathf.Abs(v - Mathf.Log10(stop)) < 0.045f) v = Mathf.Log10(stop);
+                if (v != e.newValue) pace.SetValueWithoutNotify(v);
+                director.pace = Mathf.Pow(10f, v); paceValue.text = said(director.pace);
+            });
+            var marks = new VisualElement { pickingMode = PickingMode.Ignore };
+            marks.style.position = Position.Absolute; marks.style.left = 0; marks.style.right = 0; marks.style.top = 0; marks.style.bottom = 0;
+            marks.generateVisualContent += ctx =>
+            {
+                var r = marks.contentRect;
+                var knob = pace.Q(className: "unity-base-slider__dragger");
+                float w = knob != null && knob.resolvedStyle.width > 0f ? knob.resolvedStyle.width : 10f;
+                var painter = ctx.painter2D; painter.lineWidth = 1.5f;
+                foreach (float stop in stops)
+                {
+                    // (Where the cursor's middle is at that speed; the real speed's mark taller and brighter.)
+                    float x = w * 0.5f + Mathf.InverseLerp(pace.lowValue, pace.highValue, Mathf.Log10(stop)) * (r.width - w);
+                    bool one = stop == 1f;
+                    painter.strokeColor = new Color(1f, 1f, 1f, one ? 0.9f : 0.45f);
+                    float half = one ? 9f : 6f;
+                    painter.BeginPath(); painter.MoveTo(new Vector2(x, r.center.y - half)); painter.LineTo(new Vector2(x, r.center.y + half)); painter.Stroke();
+                }
+            };
+            var track = pace.Q(className: "unity-base-slider__drag-container") ?? pace;
+            track.Insert(0, marks);
+            paceRow.Add(pace); paceRow.Add(paceValue);
+            panel.Add(paceRow);
+            // No slowing down: the clock keeps the speed the view starts with.
+            var paces = El("preset-row");
+            paces.Add(Btn("Slow at the merger", !director.evenPace, () => director.evenPace = false));
+            paces.Add(Btn("Even speed", director.evenPace, () => director.evenPace = true));
+            panel.Add(paces);
+            // A time chosen by hand: a cursor over the view's span (zero is the peak).
+            var seekRow = El("slider-row");
+            seekRow.Add(Lbl("Time", "slider-name"));
+            seek = new Slider((float)director.From, (float)director.To) { value = (float)Math.Min(director.T, director.To) };
+            seek.AddToClassList("slider");
+            seekValue = Lbl("", "slider-value");
+            seek.RegisterValueChangedCallback(e => director.Seek(e.newValue));
+            seekRow.Add(seek); seekRow.Add(seekValue);
+            panel.Add(seekRow);
+            time = Lbl("", "readout"); time.AddToClassList("small"); panel.Add(time);
+            zeroNote = Lbl("", "note"); panel.Add(zeroNote);
+            if (director.stage == MergerStage.Source)
+                panel.Add(Lbl($"The grid is the same for every event: one square is {MergerDirector.SourceKmPerUnit:0} km. Bodies and the dents under them are to that scale, so a heavy pair is large and two neutron stars are small.", "note"));
+            if (director.stage == MergerStage.Earth)
+            {
+                // Which observatories are taken into account, each with its answer to this wave.
+                panel.Add(Lbl("DETECTORS", "section"));
+                for (int i = 0; i < director.Detectors.Count; i++)
+                {
+                    int k = i; float answer = director.Response(i);
+                    var box = new Toggle($"{director.Detectors[i].Name}   response {answer:+0.00;-0.00}") { value = director.IfoOn(i) };
+                    box.AddToClassList("toggle");
+                    box.RegisterValueChangedCallback(e => director.SetIfo(k, e.newValue));
+                    panel.Add(box);
+                }
+                panel.Add(Lbl("Each detector is an L of two arms, drawn as it lies on the ground. The wave makes one arm longer and the other shorter. The response says how much of the wave a detector measures, from its arms' directions: 1 is all of it, 0 none, and a minus sign means its arms move the other way. Rings and surface: the wave, lighter where a ring is wide across (a crest), darker where it is tall (a trough).", "note"));
+            }
+            if (director.stage == MergerStage.Detector)
+            {
+                // The Earth view shows every observatory; this one is inside one of them: which.
+                panel.Add(Lbl("DETECTOR", "section"));
+                var row = El("preset-row", "seg");
+                for (int i = 0; i < director.Detectors.Count; i++) { int k = i; row.Add(Btn(director.Detectors[i].Code, director.detector == i, () => director.Watch(k))); }
+                panel.Add(row);
+                panel.Add(Lbl("The Earth view shows the wave and the sequence of the detectors. This view shows one detector. The wave changes the length of the two arms. Then light goes to the photodetector.", "note"));
+            }
+            else if (director.stage == MergerStage.Tones)
+            {
+                panel.Add(Lbl("TONES", "section"));
+                var row = El("preset-row", "seg"); row.style.flexWrap = Wrap.Wrap;
+                string[] tone = { "Fundamental (2,2,0)", "Overtone (2,2,1)", "Harmonic (4,4,0)" };
+                for (int i = 0; i < 3; i++) { int k = i; row.Add(Btn(tone[i], director.tones[i], () => { director.Tone(k, !director.tones[k]); Build(); })); }
+                panel.Add(row);
+                panel.Add(Lbl("The three numbers are the name of a tone. They are not frequencies. The first two numbers (l, m) give the shape of the tone. The third number (n) is the overtone number. The frequency and the decay time of each tone depend only on the mass and the spin of the black hole.", "note"));
+            }
+            else panel.Add(Lbl(director.HasData && director.stage != MergerStage.Source
+                ? "The recorded data and the template are from GWOSC (gwosc.org). They are from figure 1 of the GW150914 discovery paper."
+                : "This wave is a model. It is not recorded data.", "note"));
+            SimSections.Fold(panel, "Merger.left");
+            screen.Add(panel);
+            Transport();
+            shown = Key();
+        }
+
+        MergerPopulation population;
+
+        // The population's picture over the whole view; a disc clicked is fetched and shown, and the picture put away.
+        void OpenPopulation()
+        {
+            if (!Application.isPlaying) { Say("The population is fetched in Play."); return; }
+            if (population != null) return;
+            StartCoroutine(GwoscCatalog.Population(Say, events =>
+            {
+                if (population != null) return;
+                var root = GetComponent<UIDocument>().rootVisualElement;
+                population = new MergerPopulation(events, chosen =>
+                {
+                    ClosePopulation();
+                    StartCoroutine(GwoscCatalog.Fetch(chosen.name, Say, found => director.Use(found)));
+                }, ClosePopulation);
+                root.Add(population);
+            }));
+        }
+
+        void ClosePopulation() { population?.RemoveFromHierarchy(); population = null; }
+
+        void Say(string text) { status = text; if (fetchNote != null) fetchNote.text = text; }
+
+
+        string Key()
+        {
+            int buttons = 0; for (int i = 0; i < director.EventCount; i++) if (director.ShownAt(i)) buttons++;
+            return $"{director.EventName}/{director.stage}/{director.detector}/{buttons}/{director.pitch}/{director.sheetColour}/{director.Fetched?.estimate}/{director.evenPace}/{director.From:0.####}/{director.To:0.####}";
+        }
+
+        // The bar over the plots, in icons: pause or play, the view again, round and round, the sound, the next view.
+        // (Space, left arrow, right arrow.)
+        void Transport()
+        {
+            bar.Clear();
+            pause = Icon("Pause or play (Space key)", () => { if (director.Finished) director.Restart(); else director.playing = !director.playing; }, (p, c, u) =>
+            {
+                if (director.playing && !director.Finished) { Fill(p, c + new Vector2(-0.75f, -1f) * u, c + new Vector2(-0.2f, -1f) * u, c + new Vector2(-0.2f, 1f) * u, c + new Vector2(-0.75f, 1f) * u); Fill(p, c + new Vector2(0.2f, -1f) * u, c + new Vector2(0.75f, -1f) * u, c + new Vector2(0.75f, 1f) * u, c + new Vector2(0.2f, 1f) * u); }
+                else Fill(p, c + new Vector2(-0.7f, -1f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(-0.7f, 1f) * u);
+            });
+            bar.Add(pause);
+            bar.Add(Icon("Back to the start of this view (Left Arrow key)", () => director.Restart(), (p, c, u) => ToStart(p, c, u)));
+            loop = Icon("Repeat: start the view again each time it ends", () => director.loop = !director.loop, (p, c, u) => Repeat(p, c, u));
+            bar.Add(loop);
+            // Full speed: the clock no longer slows where the wave is strongest (the panel's Even speed, at hand
+            // on the strip: lit while on, pressed again for the slow passage back).
+            fast = Icon("Full speed: no slowing down at the merger (again: slow at the merger)", () => director.evenPace = !director.evenPace, (p, c, u) =>
+            {
+                Fill(p, c + new Vector2(-1f, -0.8f) * u, c + new Vector2(0f, 0f) * u, c + new Vector2(-1f, 0.8f) * u);
+                Fill(p, c + new Vector2(0f, -0.8f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(0f, 0.8f) * u);
+            });
+            bar.Add(fast);
+            bar.Add(Icon("Play the sound of the full wave at real speed", () => director.Hear(), (p, c, u) =>
+            {
+                Speaker(p, c, u);
+                p.BeginPath(); p.Arc(c + new Vector2(0.05f, 0f) * u, 0.55f * u, -45f, 45f); p.Stroke();
+                p.BeginPath(); p.Arc(c + new Vector2(0.05f, 0f) * u, 1f * u, -45f, 45f); p.Stroke();
+            }));
+            if (director.HasData)
+                bar.Add(Icon("Play the sound of the data that the Hanford detector recorded", () => director.HearData(), (p, c, u) =>
+                {
+                    Speaker(p, c, u);
+                    // (A recorded trace beside it, not the smooth arcs.)
+                    p.BeginPath(); p.MoveTo(c + new Vector2(0.3f, 0.1f) * u);
+                    foreach (var (x, y) in new[] { (0.5f, -0.5f), (0.7f, 0.7f), (0.9f, -0.9f), (1.1f, 0.4f), (1.3f, -0.1f) }) p.LineTo(c + new Vector2(x, y) * u);
+                    p.Stroke();
+                }));
+            next = Icon("Go to the next view (Right Arrow key)", () => director.Next(), (p, c, u) =>
+            {
+                Fill(p, c + new Vector2(-0.9f, -1f) * u, c + new Vector2(0.5f, 0f) * u, c + new Vector2(-0.9f, 1f) * u);
+                Fill(p, c + new Vector2(0.6f, -1f) * u, c + new Vector2(0.95f, -1f) * u, c + new Vector2(0.95f, 1f) * u, c + new Vector2(0.6f, 1f) * u);
+            });
+            bar.Add(next);
+            barShown = "";
+        }
+
+        // A button drawn, not written: its picture in the button's ink (dark on the lit Next), in a square about its middle.
+        Button Icon(string tip, Action click, Action<Painter2D, Vector2, float> draw)
+        {
+            var b = new Button(click) { focusable = false, tooltip = tip };
+            b.AddToClassList("btn"); b.AddToClassList("small"); b.AddToClassList("icon-btn");
+            b.generateVisualContent += ctx =>
+            {
+                var p = ctx.painter2D; var r = b.contentRect;
+                var ink = b.ClassListContains("primary") ? new Color(0.1f, 0.08f, 0.03f) : new Color(0.94f, 0.94f, 0.92f);
+                p.fillColor = ink; p.strokeColor = ink; p.lineWidth = 2.2f; p.lineCap = LineCap.Round; p.lineJoin = LineJoin.Round;
+                draw(p, r.center, Mathf.Min(r.width, r.height) * 0.3f);
+            };
+            return b;
+        }
+
+        static void Fill(Painter2D p, params Vector2[] corners)
+        {
+            p.BeginPath(); p.MoveTo(corners[0]);
+            for (int i = 1; i < corners.Length; i++) p.LineTo(corners[i]);
+            p.ClosePath(); p.Fill();
+        }
+
+        // An arrow going round: an arc from one angle to another (degrees, clockwise on screen) with a head at its end.
+        // Back to the start: a bar and two triangles pointing to it, as a player's.
+        static void ToStart(Painter2D p, Vector2 c, float u)
+        {
+            Fill(p, c + new Vector2(-1f, -0.8f) * u, c + new Vector2(-0.72f, -0.8f) * u, c + new Vector2(-0.72f, 0.8f) * u, c + new Vector2(-1f, 0.8f) * u);
+            Fill(p, c + new Vector2(-0.68f, 0f) * u, c + new Vector2(0.16f, -0.8f) * u, c + new Vector2(0.16f, 0.8f) * u);
+            Fill(p, c + new Vector2(0.16f, 0f) * u, c + new Vector2(1f, -0.8f) * u, c + new Vector2(1f, 0.8f) * u);
+        }
+
+        // Repeat: a squared loop, an arrow along its top to the right and one along its foot to the left.
+        static void Repeat(Painter2D p, Vector2 c, float u)
+        {
+            float w = p.lineWidth; p.lineWidth = Mathf.Max(2f, 0.24f * u); p.lineCap = LineCap.Round; p.lineJoin = LineJoin.Round;
+            p.BeginPath(); p.MoveTo(c + new Vector2(-0.95f, 0.2f) * u); p.LineTo(c + new Vector2(-0.95f, -0.5f) * u); p.LineTo(c + new Vector2(0.45f, -0.5f) * u); p.Stroke();
+            Fill(p, c + new Vector2(1.05f, -0.5f) * u, c + new Vector2(0.4f, -0.95f) * u, c + new Vector2(0.4f, -0.05f) * u);
+            p.BeginPath(); p.MoveTo(c + new Vector2(0.95f, -0.2f) * u); p.LineTo(c + new Vector2(0.95f, 0.5f) * u); p.LineTo(c + new Vector2(-0.45f, 0.5f) * u); p.Stroke();
+            Fill(p, c + new Vector2(-1.05f, 0.5f) * u, c + new Vector2(-0.4f, 0.05f) * u, c + new Vector2(-0.4f, 0.95f) * u);
+            p.lineWidth = w;
+        }
+
+        static void Turn(Painter2D p, Vector2 c, float radius, float from, float to)
+        {
+            p.BeginPath(); p.Arc(c, radius, from, to); p.Stroke();
+            float a = to * Mathf.Deg2Rad;
+            Vector2 radial = new(Mathf.Cos(a), Mathf.Sin(a)), along = new(-radial.y, radial.x), end = c + radial * radius;
+            Fill(p, end + along * (radius * 0.75f), end + radial * (radius * 0.5f) - along * (radius * 0.1f), end - radial * (radius * 0.5f) - along * (radius * 0.1f));
+        }
+
+        static void Speaker(Painter2D p, Vector2 c, float u)
+            => Fill(p, c + new Vector2(-1.2f, -0.4f) * u, c + new Vector2(-0.75f, -0.4f) * u, c + new Vector2(-0.2f, -0.95f) * u, c + new Vector2(-0.2f, 0.95f) * u, c + new Vector2(-0.75f, 0.4f) * u, c + new Vector2(-1.2f, 0.4f) * u);
+
+        Button Btn(string text, bool on, Action click)
+        {
+            var b = new Button(click) { text = text, focusable = false };
+            b.AddToClassList("btn"); b.AddToClassList("small");
+            if (on) b.AddToClassList("on");
+            return b;
+        }
+
+        static VisualElement El(params string[] classes) { var e = new VisualElement(); foreach (var c in classes) e.AddToClassList(c); return e; }
+        static Label Lbl(string text, string cls) { var l = new Label(text); l.AddToClassList(cls); l.pickingMode = PickingMode.Ignore; return l; }
+
+        bool scrubbing;
+
+        /// <summary>The middle of a name of a width and height set beside a body at <paramref name="body"/> (of a
+        /// radius on the screen), on the side away from <paramref name="other"/>, 10 clear of the body's edge.</summary>
+        public static Vector2 Beside(Vector2 body, Vector2 other, float radius, float width, float height)
+        {
+            Vector2 away = body - other;
+            away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector2.down;
+            // (How far the name reaches toward the body: as an oval of its width and height, so it stays near the
+            // body on a slant, where its corner alone would hold it far off.)
+            float half = 1f / Mathf.Sqrt(away.x * away.x / (width * width * 0.25f) + away.y * away.y / (height * height * 0.25f));
+            return body + away * (radius + 10f + half);
+        }
+        Label zeroNote;
+        readonly List<Rect> placed = new();
+
+        /// <summary>Where a name of a width and height, hung by the middle of its foot at <paramref name="at"/>,
+        /// covers none of those already placed: moved up over each it would cover, 4 apart.</summary>
+        public static Vector2 Clear(Vector2 at, float width, float height, List<Rect> placed)
+        {
+            for (int tries = 0; tries < 8; tries++)
+            {
+                var mine = new Rect(at.x - width * 0.5f, at.y - height, width, height);
+                int hit = placed.FindIndex(r => r.Overlaps(mine));
+                if (hit < 0) return at;
+                at.y = placed[hit].yMin - 4f;
+            }
+            return at;
+        }
+
+        /// <summary>The view put back where each stage is best seen from (the bar's camera button).</summary>
+        public void BestView() { yaw = pitch = 0f; zoom = 1f; slide = Vector3.zero; }
+
+        /// <summary>The time of the event a place across the strip stands for, in seconds from the peak (the first
+        /// row's own span of time, the clock's time where the pen is).</summary>
+        public static double TimeAt(float x, float width, float xMin, float xMax, float pen, double clock) =>
+            clock + (xMin + Mathf.Clamp01(x / Mathf.Max(1f, width)) * (xMax - xMin) - pen);
+
+        void Scrub(float x)
+        {
+            if (director == null || director.Rows.Count == 0) return;
+            var row = director.Rows[0];
+            // (The clock as the strip shows it: it may have run a frame past the view's end.)
+            director.Seek(TimeAt(x, canvas.contentRect.width, row.xMin, row.xMax, director.DrawnTo, System.Math.Min(director.T, director.To)));
+        }
+
+        // The strips: each row's curves up to where the clock is, a line at the peak, a dot at the pen.
+        void Draw(MeshGenerationContext ctx)
+        {
+            if (director == null || director.Rows.Count == 0) return;
+            var p = ctx.painter2D;
+            var r = canvas.contentRect;
+            int n = director.Rows.Count;
+            const float gap = 10f;
+            float h = (r.height - gap * (n - 1)) / n, to = director.DrawnTo;
+            p.lineJoin = LineJoin.Round; p.lineCap = LineCap.Round;
+            for (int i = 0; i < n; i++)
+            {
+                var row = director.Rows[i];
+                float top = i * (h + gap), mid = top + h * 0.5f, span = row.xMax - row.xMin;
+                p.strokeColor = new Color(1f, 1f, 1f, 0.12f); p.lineWidth = 1f;
+                p.BeginPath(); p.MoveTo(new Vector2(0f, mid)); p.LineTo(new Vector2(r.width, mid)); p.Stroke();
+                if (row.xMin < 0f && row.xMax > 0f)
+                {
+                    float zero = -row.xMin / span * r.width;
+                    p.BeginPath(); p.MoveTo(new Vector2(zero, top)); p.LineTo(new Vector2(zero, top + h)); p.Stroke();
+                }
+                foreach (var c in row.curves)
+                {
+                    p.strokeColor = c.colour; p.lineWidth = c.width;
+                    bool open = false; Vector2 last = default;
+                    for (int k = 0; k < c.x.Length; k++)
+                    {
+                        float x = c.x[k];
+                        if (x < row.xMin) continue;
+                        if (x > to || x > row.xMax) break;
+                        last = new Vector2((x - row.xMin) / span * r.width, mid - Mathf.Clamp(c.y[k] / row.yMax, -1f, 1f) * (h * 0.5f - 3f));
+                        if (!open) { p.BeginPath(); p.MoveTo(last); open = true; } else p.LineTo(last);
+                    }
+                    if (!open) continue;
+                    p.Stroke();
+                    p.fillColor = c.colour; p.BeginPath(); p.Arc(last, 3.5f, 0f, 360f); p.Fill();
+                }
+            }
+        }
+
+        void Titles()
+        {
+            foreach (var l in rowTitles) l.RemoveFromHierarchy();
+            rowTitles.Clear();
+            int n = director.Rows.Count;
+            var names = new System.Text.StringBuilder();
+            for (int i = 0; i < n; i++)
+            {
+                var l = Lbl(director.Rows[i].title, "row-title");
+                l.style.top = Length.Percent(i * 100f / n);
+                canvas.Add(l); rowTitles.Add(l);
+                if (i > 0) continue;
+                foreach (var c in director.Rows[i].curves) names.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.colour)}>{c.name}</color>   ");
+            }
+            legend.text = names.ToString();
+            rowsShown = director.RowsVersion;
+        }
+
+        bool OverUi(Vector2 at)
+        {
+            var root = GetComponent<UIDocument>().rootVisualElement;
+            if (root?.panel == null) return false;
+            var p = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(at.x, Screen.height - at.y));
+            var picked = root.panel.Pick(p);
+            return picked != null && picked.pickingMode == PickingMode.Position;
+        }
+
+        void Update()
+        {
+            if (director == null || screen == null) return;
+            if (shown != Key()) { yaw = pitch = 0f; zoom = 1f; slide = Vector3.zero; Build(); }
+            // (The bar says what a press will do: at a view's end the next one is the lit button.)
+            string barNow = $"{director.playing}/{director.Finished}/{director.loop}/{director.evenPace}";
+            if (barNow != barShown)
+            {
+                barShown = barNow;
+                next.EnableInClassList("primary", director.Finished && !director.loop);
+                loop.EnableInClassList("on", director.loop);
+                fast?.EnableInClassList("on", director.evenPace);
+                pause.MarkDirtyRepaint(); next.MarkDirtyRepaint(); loop.MarkDirtyRepaint();
+            }
+            if (Application.isPlaying)
+            {
+                if (Input.GetKeyDown(KeyCode.Space)) { if (director.Finished) director.Restart(); else director.playing = !director.playing; }
+                if (Input.GetKeyDown(KeyCode.RightArrow)) director.Next();
+                if (Input.GetKeyDown(KeyCode.LeftArrow)) director.Restart();
+                int step = Input.GetKeyDown(KeyCode.DownArrow) ? 1 : Input.GetKeyDown(KeyCode.UpArrow) ? -1 : 0;
+                if (step != 0)
+                {
+                    // (To the next event that has a button.)
+                    int n = director.EventCount, at = director.EventIndex;
+                    for (int k = 0; k < n; k++) { at = ((at + step) % n + n) % n; if (director.ShownAt(at)) break; }
+                    director.PickAt(at);
+                }
+            }
+            if (rowsShown != director.RowsVersion) Titles();
+            // The readouts: the slow motion said in so many words, and the event's own time.
+            float s = director.warp.Speed * director.pace;
+            double t = Math.Min(director.T, director.To);
+            string pace = director.Finished ? "End of the view" : director.Intro > 0f || !director.playing ? "Paused" : s >= 0.95f ? "Real speed" : $"{1f / Mathf.Max(s, 1e-6f):0} times slower";
+            if (speed.text != pace) speed.text = pace;
+            if (seek != null)
+            {
+                // (The cursor follows the clock, unless it is the cursor that is being dragged.)
+                if (Mathf.Abs(seek.value - (float)t) > 1e-6f) seek.SetValueWithoutNotify((float)t);
+                seekValue.text = Math.Abs(t) < 1.0 ? $"{t * 1000.0:+0;-0;0} ms" : $"{t:+0.00;-0.00} s";
+            }
+            time.text = "Time: " + (Math.Abs(t) < 1.0 ? $"{t * 1000.0:+0.0;-0.0;0.0} ms" : $"{t:+0.00;-0.00} s");
+            string zero = director.stage == MergerStage.Source || director.stage == MergerStage.Tones ? "From the coalescence time." : "From the coalescence time, as seen at the centre of the Earth.";
+            if (zeroNote != null && zeroNote.text != zero) zeroNote.text = zero;
+            if (caption.text != director.Caption) caption.text = director.Caption;
+            card.text = director.Intro > 0f ? director.Caption : "";
+            canvas.MarkDirtyRepaint();
+            if (!Application.isPlaying || cam == null) { Tags(false); return; }
+
+            // (Tab puts the side panel away; the strip of the wave stays.)
+            if (SimKeys.Tab) panel.style.display = panel.resolvedStyle.display == DisplayStyle.None ? DisplayStyle.Flex : DisplayStyle.None;
+            Vector3 pointer = Input.mousePosition;
+            Vector2 moved = pointer - lastPointer;
+            lastPointer = pointer;
+            bool over = OverUi(pointer);
+            tools.Drag(over, out var slid, out var turn);
+            if (tools.Selects && Input.GetMouseButton(0) && !over) turn = moved;
+            if (Input.GetMouseButton(1) && !over) turn = moved;
+            yaw += turn.x * 0.3f; // (The sheet of space is never seen from under: over it by 4 degrees at the least. The Earth and the
+            // observatory may be seen from any side.)
+            bool sheet = director.stage == MergerStage.Source || director.stage == MergerStage.Tones;
+            pitch = Mathf.Clamp(pitch - turn.y * 0.3f, (sheet ? 4f : -90f) - director.ViewPitch, (sheet ? 89f : 90f) - director.ViewPitch);
+            if (slid != Vector2.zero) slide -= cam.transform.rotation * (Vector3)(slid * SimViewTools.WorldPerPixel(cam, director.ViewTarget + slide));
+            float wheel = over ? 0f : Input.mouseScrollDelta.y;
+            // (Out as far as 120 units for any event: a small pair is seen from close at first, and can be
+            // backed away from until the whole sheet is in view, as a large pair's.)
+            if (wheel != 0f) zoom = Mathf.Clamp(zoom * Mathf.Pow(0.9f, wheel), 0.15f, Mathf.Max(4f, 120f / Mathf.Max(1f, director.ViewDistance)));
+            snap.Apply(director.ViewYaw + yaw, director.ViewPitch + pitch, out float shownYaw, out float shownPitch);
+            var rot = Quaternion.Euler(shownPitch, shownYaw, 0f);
+            // (The plots cover the bottom and the panel the left: the view's centre is drawn a little up and right of the screen's.)
+            float distance = director.ViewDistance * zoom;
+            Vector3 centre = director.transform.TransformPoint(director.ViewTarget) + slide - rot * Vector3.right * (distance * 0.1f * SimHudBar.Aside) - rot * Vector3.up * (distance * 0.12f);
+            cam.transform.SetPositionAndRotation(centre - rot * Vector3.forward * distance, rot);
+            Tags(true);
+        }
+
+        // Names on what is shown: each at its place on the screen.
+        void Tags(bool place)
+        {
+            var root = GetComponent<UIDocument>().rootVisualElement;
+            int used = 0;
+            placed.Clear();
+            if (place && root?.panel != null)
+            {
+                // The pair's two names: each beside its own body, on the side away from the other, so they go
+                // round with the bodies and are never over each other nor change places.
+                bool pair = director.LabelsArePair && director.Labels.Count == 2;
+                Vector2 pa = default, pb = default;
+                if (pair)
+                {
+                    pa = RuntimePanelUtils.CameraTransformWorldToPanel(root.panel, director.Labels[0].at, cam);
+                    pb = RuntimePanelUtils.CameraTransformWorldToPanel(root.panel, director.Labels[1].at, cam);
+                }
+                int n = 0;
+                foreach (var (at, text, colour) in director.Labels)
+                {
+                    int index = n++;
+                    if (cam.WorldToViewportPoint(at).z <= 0f) continue;
+                    if (used == tags.Count) { var l = Lbl("", "tag"); screen.Add(l); tags.Add(l); }
+                    var tag = tags[used++];
+                    Vector2 p = RuntimePanelUtils.CameraTransformWorldToPanel(root.panel, at, cam);
+                    float w = Mathf.Max(40f, tag.resolvedStyle.width), h = Mathf.Max(16f, tag.resolvedStyle.height);
+                    if (pair)
+                    {
+                        float radius = index == 0 ? director.PairRadii.x : director.PairRadii.y;
+                        float onScreen = (RuntimePanelUtils.CameraTransformWorldToPanel(root.panel, at + cam.transform.up * radius, cam) - p).magnitude;
+                        p = Beside(p, index == 0 ? pb : pa, onScreen, w, h);
+                        tag.style.translate = new Translate(Length.Percent(-50f), Length.Percent(-50f));
+                    }
+                    else
+                    {
+                        // (A name that would cover one already placed is set above it.)
+                        p = Clear(p, w, h, placed);
+                        placed.Add(new Rect(p.x - w * 0.5f, p.y - h, w, h));
+                        tag.style.translate = new Translate(Length.Percent(-50f), Length.Percent(-100f));
+                    }
+                    tag.style.left = p.x; tag.style.top = p.y;
+                    tag.style.display = DisplayStyle.Flex;
+                    if (tag.text != text) tag.text = text;
+                    tag.style.color = colour; tag.style.opacity = colour.a;
+                }
+            }
+            for (int i = used; i < tags.Count; i++) tags[i].style.display = DisplayStyle.None;
+        }
+    }
+}
