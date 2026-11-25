@@ -25,14 +25,15 @@ namespace Gwosc
         VisualElement bar; Button pause, next, loop, fast;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
         VisualElement ifoBar, spectro; Texture2D spectroShown;
-        VisualElement banner; Label bannerHead, bannerLine;
+        VisualElement banner, bannerCells; Label bannerName, bannerWhen; string bannerShown = "";
         // (The strip shows the strain or its Q-transform, one at a time, by the switch on its head.)
         bool showQ; Button strainButton, qButton;
         // (The side menu's width and the strip's height, dragged by their handles; kept for the next time.)
         float panelWidth = 430f, plotsHeight = 330f;
         HudHandle sideHandle, plotsHandle;
         bool sideShown = true;
-        const float Margin = 18f, Gap = 72f;
+        // (Under 380 the menu's rows were cut on the right: its buttons and lists do not wrap.)
+        const float Margin = 18f, Gap = 72f, MinPanelWidth = 380f;
         const string WidthKey = "Gwosc.Hud.PanelWidth", HeightKey = "Gwosc.Hud.PlotsHeight", QKey = "Gwosc.Hud.ShowQ";
         readonly List<Label> spectroLabels = new();
         Slider seek; Label seekValue;
@@ -88,7 +89,7 @@ namespace Gwosc
             strainButton = Btn("Strain", false, () => ShowQ(false)); strainButton.tooltip = "Show the strain against time";
             qButton = Btn("Q-transform", false, () => ShowQ(true)); qButton.tooltip = "Show the Q-transform: frequency against time";
             which.Add(strainButton); which.Add(qButton);
-            try { panelWidth = PlayerPrefs.GetFloat(WidthKey, panelWidth); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; } catch { }
+            try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; } catch { }
             bar = El("seg"); head.Add(bar);
             plots.Add(head);
             // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
@@ -108,10 +109,13 @@ namespace Gwosc
             screen.Add(plots);
             card = Lbl("", "card"); screen.Add(card);
             banner = El("banner", SimHudBar.KeepClass); banner.pickingMode = PickingMode.Ignore;   // (kept by the bar: it is shown when the bar has put the menu away)
-            bannerHead = Lbl("", "banner-head"); bannerLine = Lbl("", "banner-line");
-            banner.Add(bannerHead); banner.Add(bannerLine); screen.Add(banner);
+            var top = El("banner-top");
+            bannerName = Lbl("", "banner-name"); bannerWhen = Lbl("", "banner-when");
+            top.Add(bannerName); top.Add(bannerWhen); banner.Add(top);
+            bannerCells = El("banner-cells"); banner.Add(bannerCells);
+            screen.Add(banner);
             // The handles: between the side menu and the strip (the menu's width), and over the strip (its height).
-            sideHandle = new HudHandle(true, at => { panelWidth = Mathf.Clamp(at.x - Margin - 0.5f * Gap, 260f, Mathf.Max(300f, 0.55f * screen.layout.width)); Lay(); }, Keep);
+            sideHandle = new HudHandle(true, at => { panelWidth = Mathf.Clamp(at.x - Margin - 0.5f * Gap, MinPanelWidth, Mathf.Max(MinPanelWidth + 40f, 0.55f * screen.layout.width)); Lay(); }, Keep);
             plotsHandle = new HudHandle(false, at => { plotsHeight = Mathf.Clamp(screen.layout.height - Margin - at.y, 160f, Mathf.Max(200f, screen.layout.height - 90f)); Lay(); }, Keep);
             screen.Add(sideHandle); screen.Add(plotsHandle);
             root.Add(screen);
@@ -129,7 +133,7 @@ namespace Gwosc
             var scroll = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             foreach (var c in new[] { "panel", "side", "left" }) scroll.AddToClassList(c);
             panel = scroll;
-            panel.style.bottom = StyleKeyword.Auto; panel.style.maxHeight = Length.Percent(96f);
+            panel.style.top = Margin; panel.style.bottom = Margin;   // (the full height, its foot on the strip's line: it stopped at 96% of the screen, or short of it, and its foot was out of line)
             if (scrolled != Vector2.zero) scroll.schedule.Execute(() => scroll.scrollOffset = scrolled);
             IfoButtons();
             panel.Add(Lbl(director.EventName, "group"));
@@ -659,9 +663,20 @@ namespace Gwosc
         {
             banner.style.display = sideShown ? DisplayStyle.None : DisplayStyle.Flex;
             if (sideShown) return;
-            string head = director.Headline, line = director.Parameters;
-            if (bannerHead.text != head) bannerHead.text = head;
-            if (bannerLine.text != line) bannerLine.text = line;
+            // (Made again only when what it says changes.)
+            var cells = director.ParameterCells;
+            var key = new System.Text.StringBuilder(director.EventName).Append(director.WhenUtc);
+            foreach (var (l, v) in cells) key.Append('|').Append(l).Append(v);
+            if (key.ToString() == bannerShown) return;
+            bannerShown = key.ToString();
+            bannerName.text = director.EventName; bannerWhen.text = director.WhenUtc;
+            bannerCells.Clear();
+            foreach (var (l, v) in cells)
+            {
+                var cell = El("banner-cell");
+                cell.Add(Lbl(l.ToUpperInvariant(), "banner-label")); cell.Add(Lbl(v, "banner-value"));
+                bannerCells.Add(cell);
+            }
         }
 
         void Titles()
@@ -764,7 +779,17 @@ namespace Gwosc
             float distance = director.ViewDistance * zoom;
             Vector3 centre = director.transform.TransformPoint(director.ViewTarget) + slide - rot * Vector3.right * (distance * 0.1f * SimHudBar.Aside) - rot * Vector3.up * (distance * 0.12f);
             cam.transform.SetPositionAndRotation(centre - rot * Vector3.forward * distance, rot);
-            Tags(true);
+            placeTags = true;
+        }
+
+        // The names are placed after every Update of the frame: placed in this one's, they were where the bodies were
+        // a frame before whenever the director moved them after it, and bounced about a turning pair.
+        bool placeTags;
+        void LateUpdate()
+        {
+            if (!placeTags) return;
+            placeTags = false;
+            if (director != null && screen != null && cam != null) Tags(true);
         }
 
         // Names on what is shown: each at its place on the screen.

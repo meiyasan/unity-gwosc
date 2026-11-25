@@ -287,6 +287,26 @@ namespace Gwosc
                 return $"{preset.m1:0.#} + {preset.m2:0.#} solar masses   {preset.mpc:0} Mpc (z = {preset.z:0.###}){snr}   Remnant {Binary.FinalMass / (1.0 + preset.z):0.#} solar masses, spin {Binary.FinalSpin:0.00}{by}";
             }
         }
+        /// <summary>The parameter estimate in use as labelled cells, for the banner: masses, distance, redshift,
+        /// network SNR, remnant, and whose estimate it is.</summary>
+        public List<(string label, string value)> ParameterCells
+        {
+            get
+            {
+                var cells = new List<(string, string)>();
+                if (Binary == null) return cells;
+                cells.Add(("Masses", $"{preset.m1:0.#} + {preset.m2:0.#} solar masses"));
+                cells.Add(("Distance", $"{preset.mpc:0} Mpc"));
+                cells.Add(("Redshift", $"{preset.z:0.###}"));
+                if (preset.snr > 0.0) cells.Add(("Network SNR", $"{preset.snr:0.#}"));
+                cells.Add(("Remnant", $"{Binary.FinalMass / (1.0 + preset.z):0.#} solar masses, spin {Binary.FinalSpin:0.00}"));
+                var f = Fetched;
+                cells.Add(("Estimate", f != null && f.estimates != null && f.estimate >= 0 && f.estimate < f.estimates.Count ? f.estimates[f.estimate].Label : f == null ? "Discovery paper" : "GWOSC catalogue"));
+                return cells;
+            }
+        }
+        /// <summary>The event's time in UTC alone ("" when not known).</summary>
+        public string WhenUtc => preset.gps > 0.0 ? $"{GwoscCatalog.Utc(preset.gps):yyyy-MM-dd HH:mm:ss} UTC" : "";
         /// <summary>The event, when it reached the Earth and its signal to noise, on one line.</summary>
         public string Who => preset.name + (preset.gps > 0.0 ? $", {GwoscCatalog.Utc(preset.gps):yyyy-MM-dd HH:mm:ss} UTC" : "") + (preset.snr > 0.0 ? $" (network SNR {preset.snr:0.#})" : "");
         public string About

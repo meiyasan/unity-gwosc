@@ -240,7 +240,12 @@
 .side .unity-scroller--vertical .unity-base-slider__tracker { border-width: 0; background-color: rgba(255, 255, 255, 0.05); border-radius: 4px; }
 .side .unity-scroller--vertical .unity-base-slider__dragger { left: 0; width: 8px; border-width: 0; border-radius: 4px; background-color: rgba(255, 255, 255, 0.28); }
 
-/* The event while the side menu is put away: its name and time, and the parameter estimate. */
-.banner { position: absolute; left: 76px; top: 16px; max-width: 38%; padding: 8px 14px 8px 14px; border-radius: 10px; background-color: rgba(8, 10, 16, 0.6); }
-.banner-head { font-size: 26px; -unity-font-style: bold; color: #ffffff; padding: 0; margin: 0; white-space: nowrap; }
-.banner-line { font-size: 15px; color: rgba(255, 255, 255, 0.85); padding: 0; margin: 2px 0 0 0; white-space: normal; }
+/* The event while the side menu is put away: its name and time, and the parameter estimate in labelled cells. */
+.banner { position: absolute; left: 76px; top: 16px; max-width: 38%; padding: 10px 16px 10px 16px; border-radius: 12px; border-width: 1px; border-color: var(--edge); background-color: var(--panel); }
+.banner-top { flex-direction: row; align-items: flex-end; margin-bottom: 8px; }
+.banner-name { font-size: 28px; -unity-font-style: bold; color: #ffffff; padding: 0; margin: 0 14px 0 0; white-space: nowrap; }
+.banner-when { font-size: 17px; color: var(--accent); padding: 0; margin: 0 0 3px 0; white-space: nowrap; }
+.banner-cells { flex-direction: row; flex-wrap: wrap; }
+.banner-cell { margin: 0 18px 6px 0; padding: 0 0 0 8px; border-left-width: 2px; border-left-color: rgba(242, 193, 78, 0.55); }
+.banner-label { font-size: 10px; letter-spacing: 1.5px; color: var(--muted); -unity-font-style: bold; padding: 0; margin: 0; }
+.banner-value { font-size: 15px; color: var(--ink); padding: 0; margin: 1px 0 0 0; white-space: nowrap; }

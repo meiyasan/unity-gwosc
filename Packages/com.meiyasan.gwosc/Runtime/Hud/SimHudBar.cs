@@ -199,26 +199,51 @@ namespace Gwosc
         public const string PanelClass = "panel", KeepBox = "sim-hud-keep-box";
 
         // A small box at the foot of a panel, with "Keep" by it: ticked, the panel is kept when the panels are
-        // hidden (remembered for the scene). A panel the HUD itself marks as kept starts ticked.
+        // hidden (remembered for the scene). A panel the HUD itself marks as kept starts ticked. Ticked, the box is
+        // filled in the accent colour with a dark check mark drawn in it (it was only filled pale grey, and the
+        // mark could not be told); brighter under the pointer.
+        static readonly Color KeepAccent = new(0.95f, 0.76f, 0.31f, 1f), KeepInk = new(0.08f, 0.09f, 0.12f, 1f);
         void AddKeepBox(VisualElement panel, string key)
         {
             bool kept = PlayerPrefs.GetInt(key, panel.ClassListContains(KeepClass) ? 1 : 0) != 0;
             panel.EnableInClassList(KeepClass, kept);
-            var row = new VisualElement { name = KeepBox, tooltip = "Keep this panel shown when the panels are hidden" };
+            var row = new VisualElement { name = KeepBox };
             var s = row.style;
-            s.position = Position.Absolute; s.right = 10; s.bottom = 6; s.flexDirection = FlexDirection.Row; s.alignItems = Align.Center; s.opacity = 0.6f;
-            var box = new VisualElement();
+            s.position = Position.Absolute; s.right = 10; s.bottom = 6; s.flexDirection = FlexDirection.Row; s.alignItems = Align.Center;
+            s.paddingLeft = s.paddingRight = 4; s.paddingTop = s.paddingBottom = 2; s.opacity = 0.8f;
+            var box = new VisualElement { pickingMode = PickingMode.Ignore };
             var b = box.style;
-            b.width = 14; b.height = 14; b.marginRight = 5;
+            b.width = 16; b.height = 16; b.marginRight = 6;
             b.borderLeftWidth = b.borderRightWidth = b.borderTopWidth = b.borderBottomWidth = 1.5f;
-            b.borderLeftColor = b.borderRightColor = b.borderTopColor = b.borderBottomColor = new Color(1f, 1f, 1f, 0.8f);
             b.borderTopLeftRadius = b.borderTopRightRadius = b.borderBottomLeftRadius = b.borderBottomRightRadius = 3;
+            box.generateVisualContent += ctx =>
+            {
+                if (!panel.ClassListContains(KeepClass)) return;
+                var p = ctx.painter2D; var r = box.contentRect;
+                p.strokeColor = KeepInk; p.lineWidth = 2.2f; p.lineCap = LineCap.Round; p.lineJoin = LineJoin.Round;
+                p.BeginPath();
+                p.MoveTo(new Vector2(r.width * 0.2f, r.height * 0.52f));
+                p.LineTo(new Vector2(r.width * 0.42f, r.height * 0.74f));
+                p.LineTo(new Vector2(r.width * 0.82f, r.height * 0.28f));
+                p.Stroke();
+            };
             var label = new Label("Keep") { pickingMode = PickingMode.Ignore };
-            label.style.fontSize = 12; label.style.color = new Color(1f, 1f, 1f, 0.85f);
+            label.style.fontSize = 12; label.style.color = new Color(1f, 1f, 1f, 0.9f);
             label.style.marginLeft = label.style.marginRight = label.style.marginTop = label.style.marginBottom = 0;
             label.style.paddingLeft = label.style.paddingRight = label.style.paddingTop = label.style.paddingBottom = 0;
-            void Show() => box.style.backgroundColor = panel.ClassListContains(KeepClass) ? new Color(1f, 1f, 1f, 0.85f) : new Color(0f, 0f, 0f, 0f);
+            void Show()
+            {
+                bool on = panel.ClassListContains(KeepClass);
+                box.style.backgroundColor = on ? KeepAccent : new Color(0f, 0f, 0f, 0.25f);
+                Color edge = on ? KeepAccent : new Color(1f, 1f, 1f, 0.8f);
+                box.style.borderLeftColor = box.style.borderRightColor = box.style.borderTopColor = box.style.borderBottomColor = edge;
+                label.text = on ? "Kept" : "Keep";
+                row.tooltip = on ? "Kept shown when the panels are hidden: click to let it hide with them" : "Keep this panel shown when the panels are hidden";
+                box.MarkDirtyRepaint();
+            }
             Show();
+            row.RegisterCallback<PointerEnterEvent>(_ => row.style.opacity = 1f);
+            row.RegisterCallback<PointerLeaveEvent>(_ => row.style.opacity = 0.8f);
             row.RegisterCallback<ClickEvent>(e =>
             {
                 bool now = !panel.ClassListContains(KeepClass);
