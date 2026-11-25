@@ -23,6 +23,17 @@ namespace Gwosc
         VisualElement screen, panel, plots, canvas;
         Label speed, time, caption, card, legend, fetchNote;
         VisualElement bar; Button pause, next, loop, fast;
+        // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
+        VisualElement ifoBar, spectro; Texture2D spectroShown;
+        // (The strip shows the strain or its Q-transform, one at a time, by the switch on its head.)
+        bool showQ; Button strainButton, qButton;
+        // (The side menu's width and the strip's height, dragged by their handles; kept for the next time.)
+        float panelWidth = 430f, plotsHeight = 330f;
+        HudHandle sideHandle, plotsHandle;
+        bool sideShown = true;
+        const float Margin = 18f, Gap = 72f;
+        const string WidthKey = "Gwosc.Hud.PanelWidth", HeightKey = "Gwosc.Hud.PlotsHeight", QKey = "Gwosc.Hud.ShowQ";
+        readonly List<Label> spectroLabels = new();
         Slider seek; Label seekValue;
         string barShown = "";
         string status = "", shown = "";
@@ -71,21 +82,34 @@ namespace Gwosc
             plots = El("panel", "plots", SimHudBar.KeepClass);
             var head = El("plot-head");
             caption = Lbl("", "caption"); head.Add(caption);
+            ifoBar = El("seg"); head.Add(ifoBar);
+            var which = El("seg"); head.Add(which);
+            strainButton = Btn("Strain", false, () => ShowQ(false)); strainButton.tooltip = "Show the strain against time";
+            qButton = Btn("Q-transform", false, () => ShowQ(true)); qButton.tooltip = "Show the Q-transform: frequency against time";
+            which.Add(strainButton); which.Add(qButton);
+            try { panelWidth = PlayerPrefs.GetFloat(WidthKey, panelWidth); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; } catch { }
             bar = El("seg"); head.Add(bar);
             plots.Add(head);
+            // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
+            spectro = El("spectro");
+            spectro.generateVisualContent += DrawSpectro;
+            spectro.tooltip = "Q-transform of the strip below (frequency up, on a log scale). Click or drag: go to that moment";
+            Scrubbable(spectro);
             Transport();
             canvas = El("canvas");
             canvas.generateVisualContent += Draw;
             // A click or a drag on the strip puts the clock there: back to any moment, or on.
             canvas.tooltip = "Click or drag: go to that moment";
-            canvas.RegisterCallback<PointerDownEvent>(e => { if (e.button != 0) return; scrubbing = true; canvas.CapturePointer(e.pointerId); Scrub(e.localPosition.x); e.StopPropagation(); });
-            canvas.RegisterCallback<PointerMoveEvent>(e => { if (scrubbing) Scrub(e.localPosition.x); });
-            canvas.RegisterCallback<PointerUpEvent>(e => { if (!scrubbing) return; scrubbing = false; canvas.ReleasePointer(e.pointerId); });
-            canvas.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
+            Scrubbable(canvas);
             legend = Lbl("", "legend-line"); legend.style.top = 0; canvas.Add(legend);
+            plots.Add(spectro);
             plots.Add(canvas);
             screen.Add(plots);
             card = Lbl("", "card"); screen.Add(card);
+            // The handles: between the side menu and the strip (the menu's width), and over the strip (its height).
+            sideHandle = new HudHandle(true, at => { panelWidth = Mathf.Clamp(at.x - Margin - 0.5f * Gap, 260f, Mathf.Max(300f, 0.55f * screen.layout.width)); Lay(); }, Keep);
+            plotsHandle = new HudHandle(false, at => { plotsHeight = Mathf.Clamp(screen.layout.height - Margin - at.y, 160f, Mathf.Max(200f, screen.layout.height - 90f)); Lay(); }, Keep);
+            screen.Add(sideHandle); screen.Add(plotsHandle);
             root.Add(screen);
             cam = Camera.main;
             Build();
@@ -103,6 +127,7 @@ namespace Gwosc
             panel = scroll;
             panel.style.bottom = StyleKeyword.Auto; panel.style.maxHeight = Length.Percent(96f);
             if (scrolled != Vector2.zero) scroll.schedule.Execute(() => scroll.scrollOffset = scrolled);
+            IfoButtons();
             panel.Add(Lbl(director.EventName, "group"));
             panel.Add(Lbl(director.About, "note"));
             var events = El("preset-row", "events"); events.style.flexWrap = Wrap.Wrap;
@@ -274,9 +299,10 @@ namespace Gwosc
             }
             else panel.Add(Lbl(director.HasData && director.stage != MergerStage.Source
                 ? "The recorded data and the template are from GWOSC (gwosc.org). They are from figure 1 of the GW150914 discovery paper."
-                : "This wave is a model. It is not recorded data.", "note"));
+                : director.stage == MergerStage.Earth || director.stage == MergerStage.Detector ? "This wave is a model, drawn in simulated noise as strong as gives the event its signal to noise. It is not recorded data." : "This wave is a model. It is not recorded data.", "note"));
             SimSections.Fold(panel, "Merger.left");
             screen.Add(panel);
+            Lay();
             Transport();
             shown = Key();
         }
@@ -475,7 +501,110 @@ namespace Gwosc
             director.Seek(TimeAt(x, canvas.contentRect.width, row.xMin, row.xMax, director.DrawnTo, System.Math.Min(director.T, director.To)));
         }
 
-        // The strips: each row's curves up to where the clock is, a line at the peak, a dot at the pen.
+        // The strain or its Q-transform in the strip.
+        void ShowQ(bool on) { showQ = on; try { PlayerPrefs.SetInt(QKey, on ? 1 : 0); } catch { } }
+
+        // The side menu, the strip and the card laid out by the sizes the handles give.
+        void Lay()
+        {
+            if (panel != null) panel.style.width = panelWidth;
+            bool side = panel != null && panel.resolvedStyle.display != DisplayStyle.None;
+            float left = side ? Margin + panelWidth + Gap : 520f;
+            plots.style.left = left; card.style.left = left;
+            plots.style.height = plotsHeight;
+        }
+
+        void Keep() { try { PlayerPrefs.SetFloat(WidthKey, panelWidth); PlayerPrefs.SetFloat(HeightKey, plotsHeight); PlayerPrefs.Save(); } catch { } }
+
+        // Each frame: the handles over their gaps (the menu's may be put away with Tab), the switch lit.
+        void Handles()
+        {
+            bool side = panel != null && panel.resolvedStyle.display != DisplayStyle.None;
+            // (The menu put away or brought back, by Tab or the bar's button: the strip takes its room or gives it back.)
+            if (side != sideShown) { sideShown = side; Lay(); rowsShown = -1; spectroShown = null; }
+            Rect pr = plots.layout;
+            if (side) { Rect sr = panel.layout; sideHandle.Place(new Rect(sr.xMax, sr.y, Mathf.Max(6f, pr.x - sr.xMax), sr.height)); }
+            else sideHandle.Place(default, false);
+            plotsHandle.Place(new Rect(pr.x, pr.y - 8f, pr.width, 8f));
+            bool hasQ = director.Spectrogram != null;
+            strainButton.EnableInClassList("on", !showQ || !hasQ); qButton.EnableInClassList("on", showQ && hasQ);
+            qButton.SetEnabled(hasQ);
+            canvas.style.display = showQ && hasQ ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        // A click or a drag on it puts the clock there (the strip and the Q-transform above it alike).
+        void Scrubbable(VisualElement e)
+        {
+            e.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; scrubbing = true; e.CapturePointer(ev.pointerId); Scrub(ev.localPosition.x); ev.StopPropagation(); });
+            e.RegisterCallback<PointerMoveEvent>(ev => { if (scrubbing) Scrub(ev.localPosition.x); });
+            e.RegisterCallback<PointerUpEvent>(ev => { if (!scrubbing) return; scrubbing = false; e.ReleasePointer(ev.pointerId); });
+            e.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
+        }
+
+        // The Q-transform's picture, its frequencies named on the left, made again when the strips are.
+        void Spectro()
+        {
+            var tex = director.Spectrogram;
+            spectro.style.display = tex != null && showQ ? DisplayStyle.Flex : DisplayStyle.None;
+            if (tex == spectroShown) return;
+            spectroShown = tex;
+            spectro.style.backgroundImage = tex != null ? new StyleBackground(tex) : new StyleBackground(StyleKeyword.None);
+            foreach (var l in spectroLabels) l.RemoveFromHierarchy();
+            spectroLabels.Clear();
+            if (tex == null) return;
+            float low = director.SpectrogramLow, high = director.SpectrogramHigh;
+            foreach (float f in new[] { 32f, 64f, 128f, 256f, 512f, 1024f, 2048f })
+            {
+                if (f < low * 1.1f || f > high * 0.95f) continue;
+                var l = Lbl($"{f:0} Hz", "spectro-tick");
+                l.style.bottom = Length.Percent(100f * QTransform.Height(f, low, high));
+                spectro.Add(l); spectroLabels.Add(l);
+            }
+            string whose = Headed(director.Rows.Count > 0 ? director.Rows[0].name ?? "" : "");
+            var title = Lbl($"Q-transform (Q = {MergerDirector.SpectrogramQ:0}): {whose}", "spectro-title");
+            spectro.Add(title); spectroLabels.Add(title);
+            var merger = Lbl(sideShown ? "merger" : $"merger of {director.EventName}", "spectro-merger");
+            spectro.Add(merger); spectroLabels.Add(merger);
+        }
+
+        // Over the picture: what the clock has not reached yet darkened, and the merger's line.
+        void DrawSpectro(MeshGenerationContext ctx)
+        {
+            if (director == null || director.Rows.Count == 0 || director.Spectrogram == null) return;
+            var p = ctx.painter2D; var r = spectro.contentRect; var row = director.Rows[0];
+            float span = row.xMax - row.xMin, pen = Mathf.Clamp01((director.DrawnTo - row.xMin) / span) * r.width;
+            p.fillColor = new Color(0.02f, 0.03f, 0.06f, 0.78f);
+            p.BeginPath(); p.MoveTo(new Vector2(pen, 0f)); p.LineTo(new Vector2(r.width, 0f)); p.LineTo(new Vector2(r.width, r.height)); p.LineTo(new Vector2(pen, r.height)); p.ClosePath(); p.Fill();
+            if (!float.IsNaN(row.merger) && row.merger > row.xMin && row.merger < row.xMax)
+            {
+                float x = (row.merger - row.xMin) / span * r.width;
+                p.strokeColor = new Color(1f, 1f, 1f, 0.85f); p.lineWidth = 1.5f;
+                for (float y = 0f; y < r.height; y += 8f) { p.BeginPath(); p.MoveTo(new Vector2(x, y)); p.LineTo(new Vector2(x, Mathf.Min(y + 4f, r.height))); p.Stroke(); }
+                var label = spectroLabels.Find(l => l.ClassListContains("spectro-merger"));
+                if (label != null) label.style.left = x + 4f;
+            }
+        }
+
+        // The buttons on the strip's head that put the Interferometer view inside each detector of the event.
+        void IfoButtons()
+        {
+            ifoBar.Clear();
+            if (director.stage != MergerStage.Detector || director.Detectors.Count < 2) return;
+            for (int i = 0; i < director.Detectors.Count; i++)
+            {
+                int k = i; var d = director.Detectors[i];
+                var b = Btn(d.Code, director.detector == i, () => director.Watch(k));
+                b.tooltip = $"Look inside {d.Name}";
+                b.style.color = MergerDirector.ColourOf(d);
+                ifoBar.Add(b);
+            }
+            // Every detector's strain in the one strip, one over another (the strain only: the Q-transform stays one).
+            var all = Btn("All", director.Overlay, () => { director.SetOverlay(!director.Overlay); IfoButtons(); });
+            all.tooltip = "Draw every detector's strain one over another (strain only)";
+            ifoBar.Add(all);
+        }
+
+        // The strips: each row's curves up to where the clock is, a dashed line at the merger, a dot at the pen.
         void Draw(MeshGenerationContext ctx)
         {
             if (director == null || director.Rows.Count == 0) return;
@@ -491,10 +620,12 @@ namespace Gwosc
                 float top = i * (h + gap), mid = top + h * 0.5f, span = row.xMax - row.xMin;
                 p.strokeColor = new Color(1f, 1f, 1f, 0.12f); p.lineWidth = 1f;
                 p.BeginPath(); p.MoveTo(new Vector2(0f, mid)); p.LineTo(new Vector2(r.width, mid)); p.Stroke();
-                if (row.xMin < 0f && row.xMax > 0f)
+                // (The merger as this row sees it: the peak at this detector, not at the Earth's centre.)
+                if (!float.IsNaN(row.merger) && row.merger > row.xMin && row.merger < row.xMax)
                 {
-                    float zero = -row.xMin / span * r.width;
-                    p.BeginPath(); p.MoveTo(new Vector2(zero, top)); p.LineTo(new Vector2(zero, top + h)); p.Stroke();
+                    float x = (row.merger - row.xMin) / span * r.width;
+                    p.strokeColor = new Color(1f, 1f, 1f, 0.45f); p.lineWidth = 1.5f;
+                    for (float y = top; y < top + h; y += 8f) { p.BeginPath(); p.MoveTo(new Vector2(x, y)); p.LineTo(new Vector2(x, Mathf.Min(y + 4f, top + h))); p.Stroke(); }
                 }
                 foreach (var c in row.curves)
                 {
@@ -515,6 +646,9 @@ namespace Gwosc
             }
         }
 
+        // A strip's title, headed by the event and its signal to noise while the side menu (which names them) is put away.
+        string Headed(string title) => sideShown ? title : $"{director.Who} | {title}";
+
         void Titles()
         {
             foreach (var l in rowTitles) l.RemoveFromHierarchy();
@@ -523,11 +657,11 @@ namespace Gwosc
             var names = new System.Text.StringBuilder();
             for (int i = 0; i < n; i++)
             {
-                var l = Lbl(director.Rows[i].title, "row-title");
+                var l = Lbl(Headed(director.Rows[i].title), "row-title");
                 l.style.top = Length.Percent(i * 100f / n);
                 canvas.Add(l); rowTitles.Add(l);
                 if (i > 0) continue;
-                foreach (var c in director.Rows[i].curves) names.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.colour)}>{c.name}</color>   ");
+                foreach (var c in director.Rows[i].curves) if (!string.IsNullOrEmpty(c.name)) names.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.colour)}>{c.name}</color>   ");
             }
             legend.text = names.ToString();
             rowsShown = director.RowsVersion;
@@ -588,10 +722,11 @@ namespace Gwosc
             if (caption.text != director.Caption) caption.text = director.Caption;
             card.text = director.Intro > 0f ? director.Caption : "";
             canvas.MarkDirtyRepaint();
+            Spectro(); spectro.MarkDirtyRepaint(); Handles();
             if (!Application.isPlaying || cam == null) { Tags(false); return; }
 
             // (Tab puts the side panel away; the strip of the wave stays.)
-            if (SimKeys.Tab) panel.style.display = panel.resolvedStyle.display == DisplayStyle.None ? DisplayStyle.Flex : DisplayStyle.None;
+            if (SimKeys.Tab) { panel.style.display = panel.resolvedStyle.display == DisplayStyle.None ? DisplayStyle.Flex : DisplayStyle.None; Lay(); }
             Vector3 pointer = Input.mousePosition;
             Vector2 moved = pointer - lastPointer;
             lastPointer = pointer;

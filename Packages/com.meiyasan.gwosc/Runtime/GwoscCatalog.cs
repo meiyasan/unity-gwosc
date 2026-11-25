@@ -65,6 +65,18 @@ namespace Gwosc
             public double Total => m1 + m2;
         }
 
+        // (The leap seconds GPS time is ahead of UTC by, from the GPS time they began: 16 from 2012-07-01, 17 from
+        // 2015-07-01, 18 from 2017-01-01 and still.)
+        static readonly (double from, int leap)[] leaps = { (1025136015, 16), (1119744016, 17), (1167264018, 18) };
+
+        /// <summary>A GPS time as a UTC date and time (GPS counts from 1980-01-06 and has no leap seconds).</summary>
+        public static DateTime Utc(double gps)
+        {
+            int leap = 15;
+            foreach (var (from, l) in leaps) if (gps >= from) leap = l;
+            return new DateTime(1980, 1, 6, 0, 0, 0, DateTimeKind.Utc).AddSeconds(gps - leap);
+        }
+
         /// <summary>The observing runs, by GPS time: the sections of the population's circle.</summary>
         public static readonly (string name, double from, double to)[] Runs =
         {
@@ -205,7 +217,7 @@ namespace Gwosc
             foreach (Match m in Regex.Matches(json, "\"detector\"\\s*:\\s*\"([A-Z0-9]+)\"")) if (!codes.Contains(m.Groups[1].Value)) codes.Add(m.Groups[1].Value);
             // (The pair's effective spin stands for each body's: its size, for telling a spinning hole from a still one.)
             float spin = Mathf.Clamp01(Mathf.Abs((float)(Number("chi_eff") ?? 0.0)));
-            return new MergerCustom { spin1 = spin, spin2 = spin, name = common.Groups[1].Value, m1 = m1.Value, m2 = m2.Value, z = Number("redshift") ?? 0.0, mpc = mpc.Value, snr = Number("network_matched_filter_snr") ?? 0.0, detectors = codes.ToArray(), estimates = Estimates(json) };
+            return new MergerCustom { spin1 = spin, spin2 = spin, gps = Number("GPS") ?? 0.0, name = common.Groups[1].Value, m1 = m1.Value, m2 = m2.Value, z = Number("redshift") ?? 0.0, mpc = mpc.Value, snr = Number("network_matched_filter_snr") ?? 0.0, detectors = codes.ToArray(), estimates = Estimates(json) };
         }
     }
 }

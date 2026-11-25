@@ -188,6 +188,10 @@
 .readout { font-size: 30px; -unity-font-style: bold; height: 40px; padding: 0; margin: 4px 0 0 0; white-space: nowrap; }
 .readout.small { font-size: 17px; height: 24px; color: var(--muted); -unity-font-style: normal; margin: 0; }
 .plots { position: absolute; left: 520px; right: 18px; bottom: 18px; height: 330px; padding: 10px 16px 12px 16px; }
+.spectro { flex-grow: 1; margin-bottom: 0; border-radius: 4px; -unity-background-scale-mode: stretch-to-fill; }
+.spectro-tick { position: absolute; left: 4px; font-size: 11px; color: rgba(255, 255, 255, 0.85); padding: 0; margin: 0 0 -7px 0; -unity-text-outline-width: 0; }
+.spectro-title { position: absolute; right: 6px; top: 2px; font-size: 12px; color: rgba(255, 255, 255, 0.85); padding: 0; margin: 0; }
+.spectro-merger { position: absolute; top: 2px; left: 0; font-size: 12px; color: #ffffff; padding: 0; margin: 0; }
 .caption { font-size: 19px; height: 26px; padding: 0; margin: 0 0 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .canvas { flex-grow: 1; }
 .row-title { position: absolute; left: 6px; font-size: 13px; color: var(--muted); padding: 0; margin: 0; }

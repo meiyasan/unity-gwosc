@@ -26,6 +26,7 @@ namespace Gwosc
         [Tooltip("The event's parameter estimates from GWOSC, the preferred one first (none: the values below).")] public List<MergerEstimate> estimates = new();
         [Tooltip("Which of them is in use.")] public int estimate;
         public string name; public double m1, m2, z, mpc, snr;
+        [Tooltip("When the wave reached the Earth: GPS seconds (0: not known).")] public double gps;
         [Tooltip("How fast each body spins, of the most it can (0: still). GWOSC gives one number for the pair (chi_eff): both take its size.")] [Range(0f, 1f)] public float spin1, spin2;
         [Tooltip("Each body's electric charge, of the most it can (0: none; no measurement gives one: for showing the charged kinds of hole).")] [Range(0f, 1f)] public float charge1, charge2;
         [Tooltip("It has a button of its own in the panel (one fetched by its name gets one).")] public bool shown;
@@ -37,7 +38,16 @@ namespace Gwosc
     public class PlotCurve { public string name; public Color colour; public float width = 2f; public float[] x, y; }
 
     /// <summary>One strip of the plot panel.</summary>
-    public class PlotRow { public string title; public float xMin, xMax, yMax = 1f; public readonly List<PlotCurve> curves = new(); }
+    public class PlotRow
+    {
+        public string title; public float xMin, xMax, yMax = 1f; public readonly List<PlotCurve> curves = new();
+        /// <summary>The recording's short name, as LIGO names its strain channels by detector: "H1 strain".</summary>
+        public string name;
+        /// <summary>When the wave peaks in this row's time (the merger as this row sees it); NaN: not marked.</summary>
+        public float merger = float.NaN;
+        /// <summary>The row's signal against time, for its Q-transform (null: none).</summary>
+        public System.Func<double, double> signal;
+    }
 
     /// <summary>
     /// A merger of two black holes or two neutron stars told in four views, on a clock that slows where milliseconds
@@ -112,6 +122,16 @@ namespace Gwosc
         public string Caption { get; private set; } = "";
         public readonly List<PlotRow> Rows = new();
         public int RowsVersion { get; private set; }
+        /// <summary>In the Interferometer view, every detector's strain drawn in one strip, one over another (the
+        /// Q-transform stays the one detector looked at).</summary>
+        public bool Overlay { get; private set; }
+        public void SetOverlay(bool on) { Overlay = on; MakeRows(); }
+        /// <summary>The Q-transform of the first row's signal over its span of time (null: none), and its frequencies, bottom to top, in hertz.</summary>
+        public Texture2D Spectrogram { get; private set; }
+        public float SpectrogramLow { get; private set; } = 16f;
+        public float SpectrogramHigh { get; private set; } = 1024f;
+        /// <summary>The Q of the spectrogram: so many cycles in each window (8: as LIGO's own plots).</summary>
+        public const float SpectrogramQ = 8f;
         public float DrawnTo { get; private set; }
         public readonly List<(Vector3 at, string text, Color colour)> Labels = new();
         public Vector3 ViewTarget { get; private set; }
@@ -123,7 +143,7 @@ namespace Gwosc
 
         // The events: masses at the source (suns), redshift, distance (Mpc), the detectors in order of arrival and
         // their delays after the first (s), the gamma rays' delay (0: none).
-        struct Preset { public string name; public double m1, m2, z, mpc, snr; public bool neutron; public GwDetector[] detectors; public double[] delays; public double gamma; public string far; }
+        struct Preset { public string name; public double m1, m2, z, mpc, snr, gps; public bool neutron; public GwDetector[] detectors; public double[] delays; public double gamma; public string far; }
 
         // An event from GWOSC's catalogue: its masses, redshift and distance, and the observatories with data. The
         // catalogue entry does not say where in the sky it was, so no delays: the wave is drawn from overhead.
@@ -143,12 +163,12 @@ namespace Gwosc
             if (c.estimates != null && c.estimate >= 0 && c.estimate < c.estimates.Count)
             {
                 var e = c.estimates[c.estimate];
-                c = new MergerCustom { name = c.name, m1 = e.m1, m2 = e.m2, z = e.z > 0 ? e.z : c.z, mpc = e.mpc > 0 ? e.mpc : c.mpc, snr = e.snr, detectors = c.detectors, delays = c.delays };
+                c = new MergerCustom { name = c.name, m1 = e.m1, m2 = e.m2, z = e.z > 0 ? e.z : c.z, mpc = e.mpc > 0 ? e.mpc : c.mpc, snr = e.snr, gps = c.gps, detectors = c.detectors, delays = c.delays };
             }
             double years = c.mpc * 3.2616e6;
             return new Preset
             {
-                name = c.name, m1 = c.m1, m2 = c.m2, z = c.z, mpc = c.mpc, snr = c.snr, neutron = c.m1 < 3.0 && c.m2 < 3.0, detectors = found.ToArray(), delays = timed ? c.delays : null,
+                name = c.name, m1 = c.m1, m2 = c.m2, z = c.z, mpc = c.mpc, snr = c.snr, gps = c.gps, neutron = c.m1 < 3.0 && c.m2 < 3.0, detectors = found.ToArray(), delays = timed ? c.delays : null,
                 far = years >= 1e9 ? $"{years / 1e9:0.0} billion years" : $"{years / 1e6:0} million years",
             };
         }
@@ -160,21 +180,21 @@ namespace Gwosc
         /// </summary>
         public static List<MergerCustom> Catalogue() => new()
         {
-            new MergerCustom { name = "GW151226", m1 = 14.2, m2 = 7.5, z = 0.1, mpc = 460, snr = 12.7, detectors = new[] { "L1", "H1" }, delays = new[] { 0.0, 0.0011 } },
-            new MergerCustom { name = "GW170104", m1 = 28.7, m2 = 20.8, z = 0.22, mpc = 1110, snr = 13.8, detectors = new[] { "H1", "L1" }, delays = new[] { 0.0, 0.003 } },
-            new MergerCustom { name = "GW170814", m1 = 30.9, m2 = 24.9, z = 0.13, mpc = 610, snr = 17.7, detectors = new[] { "L1", "H1", "V1" }, delays = new[] { 0.0, 0.008, 0.014 } },
-            new MergerCustom { name = "GW190412", m1 = 31.0, m2 = 8.0, z = 0.15, mpc = 700, snr = 17.9, detectors = new[] { "H1", "L1", "V1" } },
-            new MergerCustom { name = "GW190521", m1 = 98.4, m2 = 57.2, z = 0.56, mpc = 3310, snr = 14.3, detectors = new[] { "H1", "L1", "V1" } },
-            new MergerCustom { name = "GW190814", m1 = 23.3, m2 = 2.6, z = 0.05, mpc = 230, snr = 25.3, detectors = new[] { "H1", "L1", "V1" } },
-            new MergerCustom { name = "GW200105_162426", m1 = 9.1, m2 = 1.91, z = 0.06, mpc = 270, snr = 13.7, detectors = new[] { "L1", "V1" } },
-            new MergerCustom { name = "GW230529_181500", m1 = 3.66, m2 = 1.42, z = 0.04, mpc = 203, snr = 11.8, detectors = new[] { "L1" } },
-            new MergerCustom { name = "GW250114_082203", m1 = 33.76, m2 = 32.26, z = 0.09, mpc = 405, snr = 78.6, detectors = new[] { "H1", "L1" } },
+            new MergerCustom { name = "GW151226", gps = 1135136350.6, m1 = 14.2, m2 = 7.5, z = 0.1, mpc = 460, snr = 12.7, detectors = new[] { "L1", "H1" }, delays = new[] { 0.0, 0.0011 } },
+            new MergerCustom { name = "GW170104", gps = 1167559936.6, m1 = 28.7, m2 = 20.8, z = 0.22, mpc = 1110, snr = 13.8, detectors = new[] { "H1", "L1" }, delays = new[] { 0.0, 0.003 } },
+            new MergerCustom { name = "GW170814", gps = 1186741861.5, m1 = 30.9, m2 = 24.9, z = 0.13, mpc = 610, snr = 17.7, detectors = new[] { "L1", "H1", "V1" }, delays = new[] { 0.0, 0.008, 0.014 } },
+            new MergerCustom { name = "GW190412", gps = 1239082262.2, m1 = 31.0, m2 = 8.0, z = 0.15, mpc = 700, snr = 17.9, detectors = new[] { "H1", "L1", "V1" } },
+            new MergerCustom { name = "GW190521", gps = 1242442967.4, m1 = 98.4, m2 = 57.2, z = 0.56, mpc = 3310, snr = 14.3, detectors = new[] { "H1", "L1", "V1" } },
+            new MergerCustom { name = "GW190814", gps = 1249852257.0, m1 = 23.3, m2 = 2.6, z = 0.05, mpc = 230, snr = 25.3, detectors = new[] { "H1", "L1", "V1" } },
+            new MergerCustom { name = "GW200105_162426", gps = 1262276684.0, m1 = 9.1, m2 = 1.91, z = 0.06, mpc = 270, snr = 13.7, detectors = new[] { "L1", "V1" } },
+            new MergerCustom { name = "GW230529_181500", gps = 1369419318.7, m1 = 3.66, m2 = 1.42, z = 0.04, mpc = 203, snr = 11.8, detectors = new[] { "L1" } },
+            new MergerCustom { name = "GW250114_082203", gps = 1420878141.0, m1 = 33.76, m2 = 32.26, z = 0.09, mpc = 405, snr = 78.6, detectors = new[] { "H1", "L1" } },
         };
 
         static readonly Preset[] presets =
         {
-            new Preset { name = "GW150914", m1 = 36.2, m2 = 29.1, z = 0.09, mpc = 410, snr = 24.4, detectors = new[] { GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.0069 }, far = "1.3 billion years" },
-            new Preset { name = "GW170817", m1 = 1.46, m2 = 1.27, z = 0.0098, mpc = 40, snr = 32.4, neutron = true, detectors = new[] { GwDetectors.Virgo, GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.022, 0.025 }, gamma = 1.74, far = "130 million years" },
+            new Preset { name = "GW150914", gps = 1126259462.4, m1 = 36.2, m2 = 29.1, z = 0.09, mpc = 410, snr = 24.4, detectors = new[] { GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.0069 }, far = "1.3 billion years" },
+            new Preset { name = "GW170817", gps = 1187008882.4, m1 = 1.46, m2 = 1.27, z = 0.0098, mpc = 40, snr = 32.4, neutron = true, detectors = new[] { GwDetectors.Virgo, GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.022, 0.025 }, gamma = 1.74, far = "130 million years" },
         };
         public static readonly Color InspiralColour = new(1f, 0.38f, 0.32f), CoalescenceColour = new(0.3f, 0.9f, 1f), RingingColour = new(0.6f, 0.92f, 0.4f);
         /// <summary>When the coalescence starts (the wave at half its peak frequency) and when the ringing does (half a decay time after the peak), in seconds from the peak.</summary>
@@ -184,7 +204,7 @@ namespace Gwosc
         public string PhaseAt(double t) => t < CoalescenceFrom ? "Inspiral" : t < RingingFrom ? "Coalescence" : "Ringing";
 
         // (Each observatory its own colour in every event: Hanford red, Livingston blue, Virgo violet.)
-        static Color ColourOf(GwDetector d) => d.Code == "H1" ? new Color(1f, 0.24f, 0.2f) : d.Code == "L1" ? new Color(0.3f, 0.7f, 1f) : d.Code == "K1" ? new Color(0.45f, 0.9f, 0.5f) : d.Code == "G1" ? new Color(1f, 0.85f, 0.3f) : new Color(0.78f, 0.55f, 1f);
+        public static Color ColourOf(GwDetector d) => d.Code == "H1" ? new Color(1f, 0.24f, 0.2f) : d.Code == "L1" ? new Color(0.3f, 0.7f, 1f) : d.Code == "K1" ? new Color(0.45f, 0.9f, 0.5f) : d.Code == "G1" ? new Color(1f, 0.85f, 0.3f) : new Color(0.78f, 0.55f, 1f);
         static readonly Color[] toneColours = { new(1f, 0.62f, 0.25f), new(0.35f, 0.85f, 1f), new(0.8f, 0.55f, 1f) };
 
         Preset preset;
@@ -250,6 +270,10 @@ namespace Gwosc
         /// <summary>The direction the wave comes from is not known for this event: drawn from overhead.</summary>
         public bool DirectionAssumed => preset.delays == null;
         public string EventName => Chosen.name;
+        /// <summary>The network's signal to noise for the event in use (0: not known).</summary>
+        public double Snr => preset.snr;
+        /// <summary>The event, when it reached the Earth and its signal to noise, as the strips are headed while the side menu is put away: "GW170814, 2017-08-14 10:30:43 UTC (network SNR 17.7)".</summary>
+        public string Who => preset.name + (preset.gps > 0.0 ? $", {GwoscCatalog.Utc(preset.gps):yyyy-MM-dd HH:mm:ss} UTC" : "") + (preset.snr > 0.0 ? $" (network SNR {preset.snr:0.#})" : "");
         public string About
         {
             get
@@ -470,7 +494,7 @@ namespace Gwosc
                 case MergerStage.Detector:
                     if (ns) { From = -0.036; To = 0.027; curve = SimTimeWarp.Curve((-0.036f, 0.0045f), (0.027f, 0.0045f)); }
                     else { From = -0.17; To = 0.045; curve = SimTimeWarp.Curve((-0.17f, 0.03f), (-0.03f, 0.03f), (-0.02f, 0.006f), (0.03f, 0.006f), (0.045f, 0.02f)); }
-                    ViewTarget = new Vector3(2.6f, 0.4f, 2.6f); ViewDistance = 21f; ViewYaw = 45f; ViewPitch = 36f;
+                    ViewTarget = new Vector3(2.6f, -1.6f, 2.6f); ViewDistance = 24f; ViewYaw = 45f; ViewPitch = 36f;   // (aimed under the bench, so it stands above the strips)
                     break;
                 default:
                     // From the last orbits, so the tones are seen to begin at the merger: there are none before it.
@@ -720,12 +744,13 @@ namespace Gwosc
             float from = ns ? -0.03f : -0.17f, to = ns ? 0.006f : 0.045f;
             if (stage == MergerStage.Source)
             {
-                var row = new PlotRow { title = "Gravitational wave at the source (model). The peak is 1.", xMin = ns ? -0.03f : sourceFrom, xMax = ringEnd * 1.5f, yMax = 1.15f };
+                var row = new PlotRow { name = "Strain at the source", title = "Strain at the source: model. The peak is 1.", xMin = ns ? -0.03f : sourceFrom, xMax = ringEnd * 1.5f, yMax = 1.15f };
                 // The three parts of the signal, each in its colour: the inspiral, the coalescence, the ringing.
                 float c1 = Mathf.Max(row.xMin, CoalescenceFrom), c2 = Mathf.Min(row.xMax, RingingFrom);
                 row.curves.Add(Model("Inspiral", InspiralColour, row.xMin, c1, t => Binary.Strain(t) / peak));
                 row.curves.Add(Model("Coalescence", CoalescenceColour, c1, c2, t => Binary.Strain(t) / peak));
                 row.curves.Add(Model("Ringing", RingingColour, c2, row.xMax, t => Binary.Strain(t) / peak));
+                row.merger = 0f; row.signal = t => Binary.Strain(t) / peak;
                 Rows.Add(row);
             }
             else if (stage == MergerStage.Tones)
@@ -735,10 +760,12 @@ namespace Gwosc
                 var list = new[] { Binary.Tone(2, 2, 0), Binary.Tone(2, 2, 1), Binary.Tone(4, 4, 0) };
                 // (The overtone starts against the fundamental, so together they begin at the wave's peak height.)
                 double[] loud = { 1.5, 0.62, 0.12 }, turn = { 0.0, Mathf.PI, 0.5 };
-                var row = new PlotRow { title = "White: the full wave. Colours: each tone of the black hole after the merger.", xMin = (float)From, xMax = (float)To, yMax = 1.6f };
+                var row = new PlotRow { name = "Ringdown", title = "Ringdown: white, the full wave (model); colours, each tone of the black hole after the merger.", xMin = (float)From, xMax = (float)To, yMax = 1.6f };
                 System.Func<int, double, double> one = (i, t) => t < 0 ? 0 : loud[i] * System.Math.Exp(-t / list[i].DecayTime) * System.Math.Cos(2.0 * System.Math.PI * list[i].Frequency * t + turn[i]);
                 // (Before the peak the wave is the orbit's; after it, the tones switched on, added.)
-                row.curves.Add(Model("the wave", Color.white, row.xMin, row.xMax, t => { if (t < 0) return Binary.Strain(t) / peak; double s = 0; for (int i = 0; i < 3; i++) if (tones[i]) s += one(i, t); return s; }, 2.5f));
+                System.Func<double, double> whole = t => { if (t < 0) return Binary.Strain(t) / peak; double s = 0; for (int i = 0; i < 3; i++) if (tones[i]) s += one(i, t); return s; };
+                row.curves.Add(Model("the wave", Color.white, row.xMin, row.xMax, whole, 2.5f));
+                row.merger = 0f; row.signal = whole;
                 for (int i = 0; i < 3; i++)
                 {
                     if (!tones[i]) continue;
@@ -756,16 +783,18 @@ namespace Gwosc
                 float zero = lx[at] - (float)Arrival[0];
                 for (int d = 0; d < 2; d++)
                 {
-                    if (stage == MergerStage.Detector && d != detector) continue;
+                    if (stage == MergerStage.Detector && d != detector && !Overlay) continue;
                     if (stage == MergerStage.Earth && !IfoOn(d)) continue;
                     int file = d == 0 ? 1 : 0;   // (the fields hold Hanford then Livingston)
-                    var row = new PlotRow { title = $"{detectors[d].Name}: strain x 1e21. Colour: recorded data. White: template.", xMin = from, xMax = to, yMax = 1.35f };
+                    string code = detectors[d].Code;
+                    var row = new PlotRow { name = $"{code} strain", title = $"{code} strain: recorded by {detectors[d].Name} (GWOSC, filtered), x 1e21. White: the template.", xMin = from, xMax = to, yMax = 1.35f };
                     Read(recorded[file], out var x, out var y); for (int i = 0; i < x.Length; i++) x[i] -= zero;
-                    row.curves.Add(new PlotCurve { name = "recorded", colour = ColourOf(detectors[d]), width = 2.4f, x = x, y = y });
+                    row.curves.Add(new PlotCurve { name = $"{code} recorded", colour = ColourOf(detectors[d]), width = 2.4f, x = x, y = y });
+                    row.merger = (float)Arrival[d]; row.signal = Sampled(x, y);
                     if (template.Length > file && template[file] != null)
                     {
                         Read(template[file], out var tx, out var ty); for (int i = 0; i < tx.Length; i++) tx[i] -= zero;
-                        row.curves.Add(new PlotCurve { name = "template", colour = new Color(1f, 1f, 1f, 0.9f), width = 1.3f, x = tx, y = ty });
+                        row.curves.Add(new PlotCurve { name = $"{code} template", colour = new Color(1f, 1f, 1f, 0.9f), width = 1.3f, x = tx, y = ty });
                     }
                     Rows.Add(row);
                 }
@@ -778,17 +807,109 @@ namespace Gwosc
                 from += (float)first; to += (float)last;
                 for (int d = 0; d < detectors.Count; d++)
                 {
-                    if (stage == MergerStage.Detector && d != detector) continue;
+                    if (stage == MergerStage.Detector && d != detector && !Overlay) continue;
                     if (stage == MergerStage.Earth && !IfoOn(d)) continue;
                     double late = Arrival[d];
+                    string code = detectors[d].Code;
                     // (At the Earth each detector's strip is the wave times its answer to it: what it would measure.)
                     double answer = stage == MergerStage.Earth ? Response(d) : 1.0;
-                    var row = new PlotRow { title = stage == MergerStage.Earth ? $"{detectors[d].Name}: the wave as this detector measures it (model; its response is {answer:+0.00;-0.00})." : $"{detectors[d].Name}: gravitational wave at this detector (model). The peak is 1.", xMin = from, xMax = to, yMax = 1.15f };
-                    row.curves.Add(Model("model", ColourOf(detectors[d]), from, to, t => answer * Binary.Strain(t - late) / peak));
+                    var row = new PlotRow { name = $"{code} strain", title = stage == MergerStage.Earth ? $"{code} strain: model + simulated noise, as {detectors[d].Name} measures it (response {answer:+0.00;-0.00}). White: the model." : $"{code} strain: model + simulated noise at {detectors[d].Name}. White: the model, its peak 1.", xMin = from, xMax = to, yMax = 1.6f };
+                    System.Func<double, double> model = t => answer * Binary.Strain(t - late) / peak;
+                    var noise = Noise(detectors[d], from, to, d);
+                    System.Func<double, double> data = t => model(t) + noise(t);
+                    row.curves.Add(Model($"{code} model + noise", ColourOf(detectors[d]), from, to, data, 1.6f));
+                    row.curves.Add(Model($"{code} model", new Color(1f, 1f, 1f, 0.9f), from, to, model, 1.3f));
+                    row.merger = (float)late; row.signal = data;
                     Rows.Add(row);
                 }
             }
+            // All the detectors in one strip, one over another: each in its colour, its model (or template) in a
+            // lighter shade of it; the merger line and the Q-transform the detector looked at.
+            if (stage == MergerStage.Detector && Overlay && Rows.Count > 1)
+            {
+                int mine = Mathf.Clamp(detector, 0, Rows.Count - 1);
+                var codes = new List<string>(); foreach (var r in Rows) codes.Add(r.name.Split(' ')[0]);
+                var all = new PlotRow { name = Rows[mine].name, title = $"{string.Join(", ", codes)} strain: {(HasData ? "recorded" : "model + simulated noise")}; {(HasData ? "template" : "model")} lighter.", xMin = Rows[0].xMin, xMax = Rows[0].xMax, merger = Rows[mine].merger, signal = Rows[mine].signal };
+                for (int i = 0; i < Rows.Count; i++)
+                {
+                    all.yMax = Mathf.Max(all.yMax, Rows[i].yMax);
+                    Color own = Rows[i].curves[0].colour;
+                    for (int k = 0; k < Rows[i].curves.Count; k++)
+                    {
+                        var c = Rows[i].curves[k];
+                        // (The data a little thinner and see-through, so the three show through each other.)
+                        // (Named once a detector in the legend: its code on the data, nothing on its model.)
+                        if (k == 0) { c.width = 1.3f; c.colour = new Color(own.r, own.g, own.b, 0.75f); c.name = codes[i]; }
+                        else { c.width = 1.8f; c.colour = Color.Lerp(own, Color.white, 0.55f); c.name = ""; }
+                        all.curves.Add(c);
+                    }
+                }
+                Rows.Clear(); Rows.Add(all);
+            }
+            MakeSpectrogram();
             RowsVersion++;
+        }
+
+        /// <summary>The noise in a detector, of the model's peak (1): band-limited to the wave's band and as strong as
+        /// gives the event its signal to noise in this detector (the network's shared evenly; 12 when not known).</summary>
+        public const float NoiseBand = 512f;
+        // Simulated noise for detector `d` over a strip: white noise drawn at twice NoiseBand (so it holds no higher
+        // frequencies than the wave's), between its samples by a straight line. The same each time for an event and
+        // a detector (its seed is from their names). Its size: SNR^2 = the sum over its samples of the model^2 / sigma^2.
+        System.Func<double, double> Noise(GwDetector detector, float from, float to, int d)
+        {
+            double rate = 2.0 * NoiseBand, peak = Binary.PeakAmplitude, late = Arrival[d];
+            int n = Mathf.Max(2, (int)((to - from) * rate) + 2);
+            double power = 0.0;
+            for (int i = 0; i < n; i++) { double m = Binary.Strain(from + i / rate - late) / peak; power += m * m; }
+            double snr = preset.snr > 0.0 ? preset.snr : 12.0, mine = snr / System.Math.Sqrt(System.Math.Max(1, detectors.Count));
+            double sigma = System.Math.Sqrt(power) / mine;
+            uint seed = 2166136261u; foreach (char ch in preset.name + detector.Code) seed = (seed ^ ch) * 16777619u;
+            var random = new System.Random((int)(seed & 0x7fffffff));
+            var v = new double[n];
+            for (int i = 0; i < n; i += 2)
+            {
+                // (Box-Muller: two Gaussian numbers from two uniform ones.)
+                double u1 = 1.0 - random.NextDouble(), u2 = random.NextDouble(), r = System.Math.Sqrt(-2.0 * System.Math.Log(u1));
+                v[i] = sigma * r * System.Math.Cos(2.0 * System.Math.PI * u2);
+                if (i + 1 < n) v[i + 1] = sigma * r * System.Math.Sin(2.0 * System.Math.PI * u2);
+            }
+            return t =>
+            {
+                double at = (t - from) * rate;
+                if (at < 0.0 || at >= n - 1) return 0.0;
+                int i = (int)at;
+                return v[i] + (v[i + 1] - v[i]) * (at - i);
+            };
+        }
+
+        // A recorded strip as a signal against time: between its samples by a straight line, 0 outside them.
+        static System.Func<double, double> Sampled(float[] x, float[] y) => t =>
+        {
+            if (x.Length < 2 || t < x[0] || t > x[x.Length - 1]) return 0.0;
+            double step = (x[x.Length - 1] - x[0]) / (x.Length - 1.0), at = (t - x[0]) / step;
+            int i = System.Math.Min((int)at, x.Length - 2);
+            return y[i] + (y[i + 1] - y[i]) * (at - i);
+        };
+
+        // The first row's Q-transform: from where a window of Q cycles still fits in the strip (16 Hz at the least)
+        // to 1 kHz (2 kHz for neutron stars, whose wave climbs higher), and under half the data's own rate.
+        void MakeSpectrogram()
+        {
+            if (Spectrogram != null) { if (Application.isPlaying) Destroy(Spectrogram); else DestroyImmediate(Spectrogram); Spectrogram = null; }
+            if (Rows.Count == 0 || Rows[0].signal == null) return;
+            var row = Rows[0];
+            double span = row.xMax - row.xMin;
+            float low = Mathf.Max(16f, (float)(2.0 * SpectrogramQ / (2.0 * System.Math.PI * span)));
+            float high = preset.neutron ? 2048f : 1024f;
+            if (stage != MergerStage.Source && stage != MergerStage.Tones && HasData)
+            {
+                var c = row.curves[0];
+                high = Mathf.Min(high, 0.45f * (c.x.Length - 1) / Mathf.Max(1e-6f, c.x[c.x.Length - 1] - c.x[0]));
+            }
+            if (high <= low * 2f) return;
+            SpectrogramLow = low; SpectrogramHigh = high;
+            Spectrogram = QTransform.Picture(QTransform.Amplitude(row.signal, row.xMin, row.xMax, 320, low, high, 80, SpectrogramQ));
         }
 
         /// <summary>A tone of the last view shown or hidden.</summary>
@@ -1217,7 +1338,7 @@ namespace Gwosc
             Labels.Add((b.TransformPoint(new Vector3(0f, 0.8f, -3f)), "Photodetector", Color.white));
             // Which observatory this is and where: the Earth view shows them all, this one is inside one of them.
             string place = $"{Mathf.Abs(here.Latitude):0.00} {(here.Latitude >= 0f ? "N" : "S")}, {Mathf.Abs(here.Longitude):0.00} {(here.Longitude >= 0f ? "E" : "W")}";
-            Labels.Add((b.TransformPoint(new Vector3(4.2f, 3.4f, 4.2f)), $"{here.Name} ({here.Code})  {place}" + (DirectionAssumed ? "" : $"  arrival: {(late - first) * 1000.0:0.0} ms after the first detector"), ColourOf(here)));
+            Labels.Add((b.TransformPoint(new Vector3(4.2f, 2.3f, 4.2f)), $"{here.Name} ({here.Code})  {place}" + (DirectionAssumed ? "" : $"  arrival: {(late - first) * 1000.0:0.0} ms after the first detector"), ColourOf(here)));
             // (The model is the pair seen face on from overhead; averaged over how it may lie and where, a detector feels 2/5 of that.)
             double armKm = here.Code == "G1" ? 0.6 : here.Code == "V1" || here.Code == "K1" ? 3.0 : 4.0;
             Caption = $"In {here.Name}, one arm becomes longer and the other arm becomes shorter. At the peak, the difference is approximately {0.4 * Binary.PeakAmplitude * armKm * 1000.0 * 1e18:0.0} attometres ({armKm:0} km arms).";

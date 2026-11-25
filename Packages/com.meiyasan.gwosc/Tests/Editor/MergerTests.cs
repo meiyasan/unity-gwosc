@@ -198,6 +198,15 @@ namespace Gwosc.Tests
         }
 
         [Test]
+        public void GpsTimesReadAsUtc()
+        {
+            // GW150914 (17 leap seconds then) and GW170817 (18), as GWOSC gives them; GW250114 by its name.
+            Assert.AreEqual(new System.DateTime(2015, 9, 14, 9, 50, 45, 400, System.DateTimeKind.Utc), GwoscCatalog.Utc(1126259462.4));
+            Assert.AreEqual(new System.DateTime(2017, 8, 17, 12, 41, 4, 400, System.DateTimeKind.Utc), GwoscCatalog.Utc(1187008882.4));
+            Assert.AreEqual("2025-01-14 08:22:03", GwoscCatalog.Utc(1420878141.0).ToString("yyyy-MM-dd HH:mm:ss"));
+        }
+
+        [Test]
         public void TheWaveIsHeardAtItsOwnPitch()
         {
             var go = new GameObject("Merger test") { hideFlags = HideFlags.DontSave };
