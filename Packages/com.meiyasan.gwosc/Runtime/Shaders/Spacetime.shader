@@ -11,6 +11,7 @@ Shader "GWOSC/Spacetime"
         _Crest ("Crests", Color) = (0.5, 0.95, 1, 1)
         _Trough ("Troughs", Color) = (0.05, 0.2, 0.3, 1)
         _Cell ("Cell", Float) = 1
+        _M ("Arms of the wave (its m: 2 for the main wave, 4 for a (4,4) tone)", Float) = 2
     }
     SubShader
     {
@@ -27,7 +28,7 @@ Shader "GWOSC/Spacetime"
 
             sampler2D _Wave;
             float4 _Color, _Line, _BodyA, _BodyB, _Crest, _Trough;
-            float _Cell, _T, _Start, _End, _Speed, _Ripple, _Near, _Half;
+            float _Cell, _T, _Start, _End, _Speed, _Ripple, _Near, _Half, _M;
 
             struct v2f { float4 pos : SV_POSITION; float3 flat : TEXCOORD0; float wave : TEXCOORD1; };
 
@@ -43,7 +44,7 @@ Shader "GWOSC/Spacetime"
                 float4 w = tex2Dlod(_Wave, float4(saturate(u), 0.5, 0, 0));
                 // (The wave's first and last edges are eased: its front was a step across the sheet.)
                 float size = w.r * smoothstep(0, 0.03, u) * (1 - smoothstep(0.97, 1, u));
-                float wave = size * cos(2 * atan2(p.z, p.x) - w.g) * smoothstep(_Near * 0.6, _Near * 1.6, r) * (2 * _Near / (r + 2 * _Near));
+                float wave = size * cos(_M * atan2(p.z, p.x) - w.g) * smoothstep(_Near * 0.6, _Near * 1.6, r) * (2 * _Near / (r + 2 * _Near));
                 o.flat = p; o.wave = wave;
                 p.y += -well + _Ripple * wave;
                 o.pos = UnityObjectToClipPos(float4(p, 1));

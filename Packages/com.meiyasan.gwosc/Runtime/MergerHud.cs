@@ -364,7 +364,7 @@ namespace Gwosc
                 else Fill(p, c + new Vector2(-0.7f, -1f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(-0.7f, 1f) * u);
             });
             bar.Add(pause);
-            bar.Add(Icon("Back to the start of this view (Left Arrow key)", () => director.Restart(), (p, c, u) => ToStart(p, c, u)));
+            bar.Add(Icon("Back to the start of this view; again at once: the view before (Left Arrow key)", Back, (p, c, u) => ToStart(p, c, u)));
             loop = Icon("Repeat: start the view again each time it ends", () => director.loop = !director.loop, (p, c, u) => Repeat(p, c, u));
             bar.Add(loop);
             // Full speed: the clock no longer slows where the wave is strongest (the panel's Even speed, at hand
@@ -422,6 +422,18 @@ namespace Gwosc
         }
 
         // An arrow going round: an arc from one angle to another (degrees, clockwise on screen) with a head at its end.
+        // Back, as a player's: to the start of this view; pressed again within BackAgain seconds (or while the view is
+        // still at its start), to the view before.
+        const float BackAgain = 1.5f;
+        float backAt = -10f;
+        void Back()
+        {
+            double span = Math.Max(1e-9, director.To - director.From);
+            bool atStart = (Math.Min(director.T, director.To) - director.From) / span < 0.02;
+            if (Time.unscaledTime - backAt < BackAgain || atStart) director.Previous(); else director.Restart();
+            backAt = Time.unscaledTime;
+        }
+
         // Back to the start: a bar and two triangles pointing to it, as a player's.
         static void ToStart(Painter2D p, Vector2 c, float u)
         {
@@ -724,7 +736,7 @@ namespace Gwosc
             {
                 if (Input.GetKeyDown(KeyCode.Space)) { if (director.Finished) director.Restart(); else director.playing = !director.playing; }
                 if (Input.GetKeyDown(KeyCode.RightArrow)) director.Next();
-                if (Input.GetKeyDown(KeyCode.LeftArrow)) director.Restart();
+                if (Input.GetKeyDown(KeyCode.LeftArrow)) Back();
                 int step = Input.GetKeyDown(KeyCode.DownArrow) ? 1 : Input.GetKeyDown(KeyCode.UpArrow) ? -1 : 0;
                 if (step != 0)
                 {
