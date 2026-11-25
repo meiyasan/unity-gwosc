@@ -21,7 +21,11 @@ namespace Gwosc
         public const float Loudest = 0.2f;
         /// <summary>Over this many hertz the tone is made quieter as it rises (by the same share), where the ear is
         /// keenest and a pure tone most piercing; and it is never made higher than <see cref="Highest"/>.</summary>
-        public const float SoftAbove = 700f, Highest = 5000f;
+        public const float SoftAbove = 700f, Highest = 1500f;
+
+        /// <summary>The pitch a wave's frequency is heard at: as it is up to <see cref="SoftAbove"/>, then rising as
+        /// its square root (two neutron stars end near 2 kHz, heard at about 1.2 kHz), never over <see cref="Highest"/>.</summary>
+        public static float Heard(float hertz) => hertz <= SoftAbove ? hertz : Mathf.Min(Highest, SoftAbove * Mathf.Sqrt(hertz / SoftAbove));
 
         /// <summary>How loud a tone asked for at a loudness and a pitch is made: never over <see cref="Loudest"/>,
         /// less as the pitch climbs past <see cref="SoftAbove"/>.</summary>
@@ -47,7 +51,7 @@ namespace Gwosc
         /// <summary>The tone added to a block of samples (called by the sound's own thread).</summary>
         public void Fill(float[] data, int channels, int sampleRate)
         {
-            float wantPitch = Mathf.Clamp(Frequency, 20f, Highest), wantLoud = Safe(Loudness, wantPitch);
+            float wantPitch = Mathf.Clamp(Heard(Frequency), 20f, Highest), wantLoud = Safe(Loudness, wantPitch);
             if (pitch <= 0f) pitch = wantPitch;
             for (int i = 0; i + channels <= data.Length; i += channels)
             {

@@ -27,7 +27,7 @@ Shader "GWOSC/Spacetime"
 
             sampler2D _Wave;
             float4 _Color, _Line, _BodyA, _BodyB, _Crest, _Trough;
-            float _Cell, _T, _Start, _End, _Speed, _Ripple, _Depth, _Soft, _Near, _Half;
+            float _Cell, _T, _Start, _End, _Speed, _Ripple, _Near, _Half;
 
             struct v2f { float4 pos : SV_POSITION; float3 flat : TEXCOORD0; float wave : TEXCOORD1; };
 
@@ -36,7 +36,8 @@ Shader "GWOSC/Spacetime"
                 v2f o;
                 float3 p = v.vertex.xyz;
                 float2 a = p.xz - _BodyA.xy, b = p.xz - _BodyB.xy;
-                float well = _BodyA.z / sqrt(dot(a, a) + _Soft) + _BodyB.z / sqrt(dot(b, b) + _Soft);
+                // (Each body its own dent: _BodyN.z deep at its middle and _BodyN.w wide, falling off as 1 / distance.)
+                float well = _BodyA.z / sqrt(1 + dot(a, a) / max(_BodyA.w * _BodyA.w, 1e-4)) + _BodyB.z / sqrt(1 + dot(b, b) / max(_BodyB.w * _BodyB.w, 1e-4));
                 float r = length(p.xz);
                 float u = (_T - r / _Speed - _Start) / (_End - _Start);
                 float4 w = tex2Dlod(_Wave, float4(saturate(u), 0.5, 0, 0));
@@ -44,7 +45,7 @@ Shader "GWOSC/Spacetime"
                 float size = w.r * smoothstep(0, 0.03, u) * (1 - smoothstep(0.97, 1, u));
                 float wave = size * cos(2 * atan2(p.z, p.x) - w.g) * smoothstep(_Near * 0.6, _Near * 1.6, r) * (2 * _Near / (r + 2 * _Near));
                 o.flat = p; o.wave = wave;
-                p.y += -_Depth * well + _Ripple * wave;
+                p.y += -well + _Ripple * wave;
                 o.pos = UnityObjectToClipPos(float4(p, 1));
                 return o;
             }

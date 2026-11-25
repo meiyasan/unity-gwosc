@@ -230,7 +230,7 @@ namespace Gwosc.Tests
                 tone.Frequency = 9000f; tone.Loudness = 5f;
                 var shrill = new float[2 * 48000]; tone.Fill(shrill, 2, 48000);
                 loudest = 0f; for (int i = shrill.Length / 2; i < shrill.Length; i++) loudest = Mathf.Max(loudest, Mathf.Abs(shrill[i]));
-                Assert.LessOrEqual(loudest, MergerTone.Loudest * MergerTone.SoftAbove / MergerTone.Highest + 1e-3f, "held to 5 kHz and made quiet there");
+                Assert.LessOrEqual(loudest, MergerTone.Loudest * MergerTone.SoftAbove / MergerTone.Highest + 1e-3f, "held to 1.5 kHz and made quiet there");
                 Assert.AreEqual(2 * (int)MergerTone.Highest / 2, Crossings(shrill, shrill.Length / 2, shrill.Length, 2), 60, "no higher than the highest");
                 tone.Loudness = 0f; var quiet = new float[2 * 48000]; tone.Fill(quiet, 2, 48000);
                 Assert.Less(Mathf.Abs(quiet[quiet.Length - 2]), 1e-4f);

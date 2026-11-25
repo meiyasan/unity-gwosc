@@ -31,14 +31,14 @@ namespace Gwosc
             found(custom);
         }
 
-        /// <summary>The names of GWOSC's catalogues (GWTC-1-confident, GWTC-3-confident...), from its public API.</summary>
+        /// <summary>The names of GWOSC's catalogues (GWTC-1-confident, GWTC-3-confident...), from its public API (null: GWOSC did not answer).</summary>
         public static IEnumerator Catalogues(Action<string> say, Action<List<string>> found)
         {
             say("Get the list of catalogues from GWOSC...");
             using var request = UnityWebRequest.Get("https://gwosc.org/eventapi/json/");
             request.timeout = 30;
             yield return request.SendWebRequest();
-            if (request.result != UnityWebRequest.Result.Success) { say($"GWOSC did not answer: {request.error}."); yield break; }
+            if (request.result != UnityWebRequest.Result.Success) { say($"GWOSC did not answer: {request.error}."); found(null); yield break; }
             var names = CatalogueNames(request.downloadHandler.text);
             say(names.Count > 0 ? $"GWOSC has {names.Count} catalogues. Select one." : "GWOSC gave no catalogues.");
             found(names);

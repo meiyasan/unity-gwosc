@@ -25,9 +25,12 @@ namespace Gwosc
         VisualElement bar; Button pause, next, loop, fast;
         Slider seek; Label seekValue;
         string barShown = "";
-        string status = "", shown = "", catalogue;
-        List<string> catalogues, eventNames;
-        bool asked;
+        string status = "", shown = "";
+        // (Not kept over a reload of the scripts in Play: kept, the lists came back empty and not null, the catalogues
+        // were never asked for again and both lists stayed shut.)
+        [System.NonSerialized] string catalogue;
+        [System.NonSerialized] List<string> catalogues, eventNames;
+        [System.NonSerialized] bool asked;
         readonly List<Label> tags = new(), rowTitles = new();
         int rowsShown = -1;
         float yaw, pitch, zoom = 1f;
@@ -160,7 +163,7 @@ namespace Gwosc
                 estimate.RegisterValueChangedCallback(e => { int i = labels.IndexOf(e.newValue); if (i >= 0) director.Estimate(i); });
                 panel.Add(estimate);
             }
-            if (Application.isPlaying && catalogues == null && !asked) { asked = true; StartCoroutine(GwoscCatalog.Catalogues(Say, names => { catalogues = names; shown = ""; })); }
+            if (Application.isPlaying && catalogues == null && !asked) { asked = true; StartCoroutine(GwoscCatalog.Catalogues(Say, names => { catalogues = names; if (names == null) asked = false; /* (asked again when the panel is next made) */ shown = ""; })); }
             panel.Add(Lbl("VIEW", "section"));
             var views = El("preset-row", "seg"); views.style.flexWrap = Wrap.Wrap;
             string[] names = { "Merger", "Earth", "Interferometer", "Tones" };
@@ -249,7 +252,7 @@ namespace Gwosc
                     box.RegisterValueChangedCallback(e => director.SetIfo(k, e.newValue));
                     panel.Add(box);
                 }
-                panel.Add(Lbl("Each detector is an L of two arms, drawn as it lies on the ground. The wave makes one arm longer and the other shorter. The response says how much of the wave a detector measures, from its arms' directions: 1 is all of it, 0 none, and a minus sign means its arms move the other way. Rings and surface: the wave, lighter where a ring is wide across (a crest), darker where it is tall (a trough).", "note"));
+                panel.Add(Lbl("Each detector is an L of two arms, drawn as it lies on the ground. The wave makes one arm longer and the other shorter. The response says how much of the wave a detector measures, from its arms' directions: 1 is all of it, 0 none, and a minus sign means its arms move the other way. White rings: the wave on its way, wider across at a crest and taller at a trough. On the ground round each detector, a ring of free masses in its colour (Hanford red, Livingston blue; grey when it has no data or is off): the wave squeezes it one way and stretches it the other when it reaches that detector. The grey surface: the wave on its way, lighter at a crest, darker at a trough.", "note"));
             }
             if (director.stage == MergerStage.Detector)
             {
@@ -278,7 +281,7 @@ namespace Gwosc
             shown = Key();
         }
 
-        MergerPopulation population;
+        [System.NonSerialized] MergerPopulation population;
 
         // The population's picture over the whole view; a disc clicked is fetched and shown, and the picture put away.
         void OpenPopulation()
@@ -292,6 +295,13 @@ namespace Gwosc
                 population = new MergerPopulation(events, chosen =>
                 {
                     ClosePopulation();
+                    // The side panel follows: its catalogue and event lists set to the event chosen, and its entry fetched.
+                    if (catalogues != null && catalogues.Contains(chosen.catalogue) && chosen.catalogue != catalogue)
+                    {
+                        catalogue = chosen.catalogue; eventNames = null;
+                        StartCoroutine(GwoscCatalog.Events(catalogue, _ => { }, names => { eventNames = names; shown = ""; }));
+                    }
+                    shown = "";
                     StartCoroutine(GwoscCatalog.Fetch(chosen.name, Say, found => director.Use(found)));
                 }, ClosePopulation);
                 root.Add(population);

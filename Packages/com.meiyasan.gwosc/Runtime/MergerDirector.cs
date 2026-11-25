@@ -123,7 +123,7 @@ namespace Gwosc
 
         // The events: masses at the source (suns), redshift, distance (Mpc), the detectors in order of arrival and
         // their delays after the first (s), the gamma rays' delay (0: none).
-        struct Preset { public string name; public double m1, m2, z, mpc; public bool neutron; public GwDetector[] detectors; public double[] delays; public double gamma; public string far; }
+        struct Preset { public string name; public double m1, m2, z, mpc, snr; public bool neutron; public GwDetector[] detectors; public double[] delays; public double gamma; public string far; }
 
         // An event from GWOSC's catalogue: its masses, redshift and distance, and the observatories with data. The
         // catalogue entry does not say where in the sky it was, so no delays: the wave is drawn from overhead.
@@ -148,7 +148,7 @@ namespace Gwosc
             double years = c.mpc * 3.2616e6;
             return new Preset
             {
-                name = c.name, m1 = c.m1, m2 = c.m2, z = c.z, mpc = c.mpc, neutron = c.m1 < 3.0 && c.m2 < 3.0, detectors = found.ToArray(), delays = timed ? c.delays : null,
+                name = c.name, m1 = c.m1, m2 = c.m2, z = c.z, mpc = c.mpc, snr = c.snr, neutron = c.m1 < 3.0 && c.m2 < 3.0, detectors = found.ToArray(), delays = timed ? c.delays : null,
                 far = years >= 1e9 ? $"{years / 1e9:0.0} billion years" : $"{years / 1e6:0} million years",
             };
         }
@@ -173,8 +173,8 @@ namespace Gwosc
 
         static readonly Preset[] presets =
         {
-            new Preset { name = "GW150914", m1 = 36.2, m2 = 29.1, z = 0.09, mpc = 410, detectors = new[] { GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.0069 }, far = "1.3 billion years" },
-            new Preset { name = "GW170817", m1 = 1.46, m2 = 1.27, z = 0.0098, mpc = 40, neutron = true, detectors = new[] { GwDetectors.Virgo, GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.022, 0.025 }, gamma = 1.74, far = "130 million years" },
+            new Preset { name = "GW150914", m1 = 36.2, m2 = 29.1, z = 0.09, mpc = 410, snr = 24.4, detectors = new[] { GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.0069 }, far = "1.3 billion years" },
+            new Preset { name = "GW170817", m1 = 1.46, m2 = 1.27, z = 0.0098, mpc = 40, snr = 32.4, neutron = true, detectors = new[] { GwDetectors.Virgo, GwDetectors.Livingston, GwDetectors.Hanford }, delays = new[] { 0.0, 0.022, 0.025 }, gamma = 1.74, far = "130 million years" },
         };
         public static readonly Color InspiralColour = new(1f, 0.38f, 0.32f), CoalescenceColour = new(0.3f, 0.9f, 1f), RingingColour = new(0.6f, 0.92f, 0.4f);
         /// <summary>When the coalescence starts (the wave at half its peak frequency) and when the ringing does (half a decay time after the peak), in seconds from the peak.</summary>
@@ -184,7 +184,7 @@ namespace Gwosc
         public string PhaseAt(double t) => t < CoalescenceFrom ? "Inspiral" : t < RingingFrom ? "Coalescence" : "Ringing";
 
         // (Each observatory its own colour in every event: Hanford red, Livingston blue, Virgo violet.)
-        static Color ColourOf(GwDetector d) => d.Code == "H1" ? new Color(1f, 0.4f, 0.22f) : d.Code == "L1" ? new Color(0.3f, 0.7f, 1f) : d.Code == "K1" ? new Color(0.45f, 0.9f, 0.5f) : d.Code == "G1" ? new Color(1f, 0.85f, 0.3f) : new Color(0.78f, 0.55f, 1f);
+        static Color ColourOf(GwDetector d) => d.Code == "H1" ? new Color(1f, 0.24f, 0.2f) : d.Code == "L1" ? new Color(0.3f, 0.7f, 1f) : d.Code == "K1" ? new Color(0.45f, 0.9f, 0.5f) : d.Code == "G1" ? new Color(1f, 0.85f, 0.3f) : new Color(0.78f, 0.55f, 1f);
         static readonly Color[] toneColours = { new(1f, 0.62f, 0.25f), new(0.35f, 0.85f, 1f), new(0.8f, 0.55f, 1f) };
 
         Preset preset;
@@ -202,12 +202,22 @@ namespace Gwosc
         readonly List<GwDetector> idle = new();
         /// <summary>The observatories drawn in grey: no data for the event in use.</summary>
         public IReadOnlyList<GwDetector> Idle => idle;
-        readonly List<LineRenderer> planes = new();   // (the rings of the Earth view)
+        readonly List<LineRenderer> planes = new();   // (the Earth view's white rings: the wave on its way)
+        readonly List<LineRenderer> rings = new(), idleRings = new();   // (a ring on the ground at each observatory: in its colour, grey for those with no data)
         static readonly Vector3[] ringPoints = new Vector3[72];
+        /// <summary>The radius of the ring of free masses on the ground round each observatory, in units of the scene.</summary>
+        public const float RingRadius = 0.7f;
+        /// <summary>The colour of the ring of an observatory with no data for the event, or put off.</summary>
+        public static readonly Color IdleRing = new(0.6f, 0.62f, 0.66f, 0.7f);
         // The surface through the rings: so many slices along the wave's path, so many points round each.
         const int TubeAlong = 320, TubeRound = 48;
         Mesh tubeMesh; Vector3[] tubeVerts; Color32[] tubeColours;
         LineRenderer beamX, beamY, beamOut;
+        // (Each end mass's two wires, either side of it: they lean as the mass swings.)
+        readonly LineRenderer[] wiresX = new LineRenderer[2], wiresY = new LineRenderer[2];
+        /// <summary>How high the bar each mass hangs from is over the masses' middles, in units of the scene (the wires' length).</summary>
+        public const float WireLength = 2.05f;
+        const float MirrorRadius = 0.45f;
         Texture2D waveTexture;
         MaterialPropertyBlock block;
         AudioSource speaker;
@@ -215,7 +225,7 @@ namespace Gwosc
         float hushUntil;
         bool skipIntro;
         float sourceKmPerUnit = 150f, waveUnitsPerSecond = 200f, sourceFrom, ringEnd;
-        const float SheetHalf = 24f, GlobeRadius = 3f, Arm = 8f;
+        const float SheetHalf = 30f, GlobeRadius = 3f, Arm = 8f;
 
         // (From the list, not the event in use: the panel asks before this component has woken.)
         Preset Chosen => Fetched != null ? OfCatalogue(Fetched) : presets[Mathf.Clamp((int)merger, 0, presets.Length - 1)];
@@ -260,7 +270,7 @@ namespace Gwosc
         void Clear()
         {
             foreach (var o in made) if (o != null) { if (Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
-            made.Clear(); marks.Clear(); planes.Clear();
+            made.Clear(); marks.Clear(); rings.Clear(); idleRings.Clear(); planes.Clear();
             sourceRoot = earthRoot = benchRoot = null; waveTexture = null;
         }
 
@@ -335,12 +345,20 @@ namespace Gwosc
         /// <summary>The clock's speed while the two bodies become one, of its speed through the last orbits.</summary>
         public const float FusionPace = 0.3f;
         /// <summary>The Merger view's scale, the same for every event: kilometres to a unit of the scene.</summary>
-        public const float SourceKmPerUnit = 150f;
+        public const float SourceKmPerUnit = 75f;
         /// <summary>How far the Merger view's camera stands, in units of the scene, for every event.</summary>
         public const float SourceViewDistance = 26f;
-        /// <summary>How deep a pair's dents in the sheet are, for the two masses together: as GW150914's (65 suns)
-        /// times the mass's share of it, so a heavy pair sinks the sheet deep and two neutron stars hardly at all.</summary>
-        public static float DentDepth(double suns) => 1.3f * Mathf.Clamp((float)(suns / 65.0), 0.04f, 4f);
+        /// <summary>The furthest apart a pair of black holes is at the start of the Merger view, in units of the scene.</summary>
+        public const float StartUnits = 14f;
+        /// <summary>A body's dent in the sheet, from its radius in units of the scene: as deep and as wide as 1.3 times
+        /// the radius, so it rests in it with the sheet bent under it (a smallest dent for a neutron star).</summary>
+        public static Vector2 Dent(float radius) => new(Mathf.Max(1.3f * radius, 0.3f), Mathf.Max(1.3f * radius, 0.6f));
+        /// <summary>How far down the sheet is at a place, for two dents (x, z: where; z of the dent vector: depth, w: width), as the Spacetime shader has it.</summary>
+        public static float SheetDrop(Vector3 at, Vector4 a, Vector4 b)
+        {
+            float Drop(Vector4 d) { float dx = at.x - d.x, dz = at.z - d.y; return d.z / Mathf.Sqrt(1f + (dx * dx + dz * dz) / Mathf.Max(d.w * d.w, 1e-4f)); }
+            return Drop(a) + Drop(b);
+        }
         /// <summary>How far the Merger view's camera stands for this event, of its distance for a pair that starts
         /// 1,050 km apart: under 1 for a small pair (two neutron stars), over 1 for a heavy one.</summary>
         public float SourceFit { get; private set; } = 1f;
@@ -390,7 +408,20 @@ namespace Gwosc
             bool ns = preset.neutron;
             double ring = Binary.RingTime;
             sourceFrom = ns ? -1.5f : -0.35f;
-            float slow = ns ? 0.006f : 0.03f;
+            // (A heavy pair starts later, so it starts on the sheet: no further apart than StartUnits, or than half as
+            // far again as where the two touch and 1.4 times as far as at the peak, when those are further.)
+            if (!ns)
+            {
+                double widest = System.Math.Max(StartUnits * SourceKmPerUnit, System.Math.Max(1.5 * (RadiusAKm + RadiusBKm), 1.4 * Binary.PeakSeparationKm));
+                if (Binary.Separation(sourceFrom) > widest)
+                {
+                    double lo = sourceFrom, hi = -1e-4;
+                    for (int i = 0; i < 40; i++) { double mid = 0.5 * (lo + hi); if (Binary.Separation(mid) > widest) lo = mid; else hi = mid; }
+                    sourceFrom = (float)hi;
+                }
+            }
+            // (The slow stretch before the peak: shorter for a pair that starts late, so it begins after the start.)
+            float slow = ns ? 0.006f : Mathf.Min(0.03f, -sourceFrom / 1.5f);
             ringEnd = Mathf.Max((float)(8.0 * ring), 0.4f * slow);
             // One scale for every event: a unit of the scene is always SourceKmPerUnit km, so two black holes, two
             // neutron stars and a pair of each are seen at their true sizes against one another. What changes from
@@ -524,7 +555,7 @@ namespace Gwosc
             sheetMaterial.SetTexture("_Wave", waveTexture);
             sheetMaterial.SetFloat("_Start", sourceFrom); sheetMaterial.SetFloat("_End", end);
             sheetMaterial.SetFloat("_Speed", waveUnitsPerSecond); sheetMaterial.SetFloat("_Half", SheetHalf);
-            sheetMaterial.SetFloat("_Cell", 1f); sheetMaterial.SetFloat("_Ripple", 1.1f); sheetMaterial.SetFloat("_Depth", DentDepth(Binary.Total)); sheetMaterial.SetFloat("_Soft", 0.7f);
+            sheetMaterial.SetFloat("_Cell", 1f); sheetMaterial.SetFloat("_Ripple", 1.1f); 
 
             bool ns = preset.neutron;
             // A black hole is black, with a thin pale rim (the light that grazes it); a neutron star shines blue-white,
@@ -568,13 +599,20 @@ namespace Gwosc
                 if (!detectors.Exists(used => used.Code == d.Code)) { Mark(d, grey, 0.8f); idle.Add(d); }
             var planeMat = Mat(null, "Sprites/Default");
             Quaternion facing = Quaternion.LookRotation(Travel);
-            for (int i = 0; i < 64; i++)
+            LineRenderer Ring(string name, float width)
             {
-                var ring = Make("Ring", earthRoot.transform).AddComponent<LineRenderer>();
+                var ring = Make(name, earthRoot.transform).AddComponent<LineRenderer>();
                 ring.sharedMaterial = planeMat; ring.useWorldSpace = false; ring.loop = true; ring.positionCount = ringPoints.Length;
-                ring.widthMultiplier = 0.05f; ring.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                planes.Add(ring);
+                ring.widthMultiplier = width; ring.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                return ring;
             }
+            // The wave on its way: white rings across its line of travel, at its crests and troughs.
+            for (int i = 0; i < 64; i++) planes.Add(Ring("Wave ring", 0.05f));
+            // At each observatory a ring of free masses lying on the ground round its L, in the observatory's colour
+            // (Hanford red, Livingston blue), grey for one with no data: the wave there squeezes it one way and
+            // stretches it the other, as it does the arms.
+            foreach (var d in detectors) rings.Add(Ring($"Ring {d.Code}", 0.05f));
+            foreach (var d in idle) idleRings.Add(Ring($"Ring {d.Code} (no data)", 0.04f));
             // The surface the rings lie on: a tube along the wave's path whose section is the circle as the wave has
             // it at each place, so it swells one way and the other between the rings without a break (the strain is
             // smooth: nothing is fitted through the rings).
@@ -614,11 +652,26 @@ namespace Gwosc
             Part("Inner mass Y", b, PrimitiveType.Cylinder, new Vector3(0f, 0f, 1.4f), mirror, glass, alongZ);
             etmX = Part("Test mass X", b, PrimitiveType.Cylinder, new Vector3(Arm, 0f, 0f), mirror, glass, alongX);
             etmY = Part("Test mass Y", b, PrimitiveType.Cylinder, new Vector3(0f, 0f, Arm), mirror, glass, alongZ);
-            // (Each end mass hangs: two wires up to a bar.)
-            foreach (var at in new[] { new Vector3(Arm, 1.25f, 0f), new Vector3(0f, 1.25f, Arm), new Vector3(1.4f, 1.25f, 0f), new Vector3(0f, 1.25f, 1.4f) })
+            // Each mass hangs as a pendulum: two wires from the ends of a bar over it down to its two sides, so it
+            // is held level between them; an end mass's wires lean as the wave moves it along its arm.
+            var wireMat = Mat(null, "Sprites/Default");
+            LineRenderer Wire(string name)
             {
-                Part("Wire", b, PrimitiveType.Cube, at, new Vector3(0.025f, 1.6f, 0.025f), metal);
-                Part("Bar", b, PrimitiveType.Cube, at + Vector3.up * 0.8f, new Vector3(0.5f, 0.08f, 0.5f), metal);
+                var w = Make(name, b).AddComponent<LineRenderer>();
+                w.sharedMaterial = wireMat; w.useWorldSpace = false; w.widthMultiplier = 0.025f; w.positionCount = 2;
+                w.startColor = w.endColor = new Color(0.62f, 0.66f, 0.74f); w.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                return w;
+            }
+            foreach (var (at, across, end) in new[] { (new Vector3(Arm, 0f, 0f), Vector3.forward, 1), (new Vector3(0f, 0f, Arm), Vector3.right, 2), (new Vector3(1.4f, 0f, 0f), Vector3.forward, 0), (new Vector3(0f, 0f, 1.4f), Vector3.right, 0) })
+            {
+                Part("Bar", b, PrimitiveType.Cube, at + Vector3.up * WireLength, Vector3.one * 0.08f + across * (2f * MirrorRadius + 0.2f), metal);
+                for (int side = 0; side < 2; side++)
+                {
+                    var w = Wire("Wire");
+                    Vector3 edge = at + across * (side == 0 ? -MirrorRadius : MirrorRadius);
+                    w.SetPosition(0, edge + Vector3.up * WireLength); w.SetPosition(1, edge);
+                    if (end == 1) wiresX[side] = w; else if (end == 2) wiresY[side] = w;
+                }
             }
             fringeMaterial = Mat(fringe, "GWOSC/Fringe");
             Part("Light at the dark port", b, PrimitiveType.Quad, new Vector3(2.2f, 0.9f, -4.6f), Vector3.one * 1.9f, fringeMaterial, Quaternion.Euler(20f, 45f, 0f));
@@ -750,10 +803,14 @@ namespace Gwosc
             double from = -System.Math.Max(0.05, System.Math.Min(Binary.TimeBefore(25.0), 6.0)), to = 12.0 * Binary.RingTime;
             int n = (int)((to - from) * rate), fade = rate / 20;
             var data = new float[n + rate / 10];
+            // (Its phase summed from the pitch it is heard at, which a high wave is not at: see MergerTone.Heard.)
+            double phase = pitch * Binary.Phase(from);
             for (int i = 0; i < n; i++)
             {
                 double t = from + i / (double)rate;
-                float s = 0.9f * (float)(Binary.Amplitude(t) / Binary.PeakAmplitude * System.Math.Cos(pitch * Binary.Phase(t)));
+                float heard = MergerTone.Heard(pitch * (float)Binary.Frequency(t));
+                float s = 0.9f * (float)(Binary.Amplitude(t) / Binary.PeakAmplitude * System.Math.Cos(phase)) * (heard > MergerTone.SoftAbove ? MergerTone.SoftAbove / heard : 1f);
+                phase += 2.0 * System.Math.PI * heard / rate;
                 data[i] = i < fade ? s * i / fade : s;   // (eased in: no click at the start)
             }
             return data;
@@ -761,6 +818,11 @@ namespace Gwosc
 
         /// <summary>The loudest a sound played whole is ever made, of full scale.</summary>
         public const float LoudestClip = 0.25f;
+        /// <summary>The signal to noise of the loudest event heard so far (GW250114, 78.6 in 2025): heard at the volume
+        /// asked. Others are as much quieter as their signal to noise is less, never under <see cref="QuietestShare"/>.</summary>
+        public const float LoudestSnr = 80f, QuietestShare = 0.15f;
+        /// <summary>This event's share of the volume, by its signal to noise (a third when it is not known).</summary>
+        public float SnrLoudness => preset.snr > 0.0 ? Mathf.Clamp((float)preset.snr / LoudestSnr, QuietestShare, 1f) : 0.33f;
 
         void PlayOnce(string name, float[] data, int rate)
         {
@@ -771,7 +833,7 @@ namespace Gwosc
             // (Its loudest sample comes out at the volume asked, and never over a quarter of full scale: it was 0.9
             // times 2.5 times the volume, two thirds of full scale at the scene's own setting.)
             float peak = 1e-6f; foreach (float x in data) peak = Mathf.Max(peak, Mathf.Abs(x));
-            speaker.Stop(); speaker.clip = clip; speaker.volume = Mathf.Clamp01(Mathf.Min(volume, LoudestClip) / peak); speaker.Play();
+            speaker.Stop(); speaker.clip = clip; speaker.volume = Mathf.Clamp01(Mathf.Min(volume, LoudestClip) * SnrLoudness / peak); speaker.Play();
             // (The tone that follows the picture keeps quiet meanwhile.)
             hushUntil = Time.unscaledTime + data.Length / (float)rate;
         }
@@ -806,8 +868,8 @@ namespace Gwosc
             if (stage == MergerStage.Detector) at -= Arrival[detector];
             else if (stage == MergerStage.Earth) { double first = Arrival[0]; foreach (double a in Arrival) first = System.Math.Min(first, a); at -= first; }
             bool on = soundAsItPlays && playing && !Finished && Intro <= 0f && Time.unscaledTime >= hushUntil;
-            tone.Frequency = Mathf.Min(9000f, pitch * (float)Binary.Frequency(at));
-            tone.Loudness = on ? volume * (float)(Binary.Amplitude(at) / Binary.PeakAmplitude) : 0f;
+            tone.Frequency = pitch * (float)Binary.Frequency(at);
+            tone.Loudness = on ? volume * SnrLoudness * (float)(Binary.Amplitude(at) / Binary.PeakAmplitude) : 0f;
         }
 
         /// <summary>The tone that follows the picture (null before the first frame of Play).</summary>
@@ -860,9 +922,16 @@ namespace Gwosc
             float fused = Mathf.Clamp01(1f - (sep - 0.2f * touch) / (0.8f * touch));
             bool touching = fused > 0f, merged = fused >= 1f;
             bodyA.gameObject.SetActive(!merged); bodyB.gameObject.SetActive(!merged); remnant.gameObject.SetActive(touching);
-            const float lift = 0.15f;
+            // Each body rests in its own dent: its lowest point a little under the bottom of the dent, so the sheet is
+            // seen bent under it and not cut through (it floated at a fixed height, and a large hole went through).
+            float one = Mathf.SmoothStep(0f, 1f, fused);
+            Vector3 dentA = a * (1f - one), dentB = b * (1f - one);
+            // (As the two become one their dents close on the middle and become half the remnant's each.)
+            Vector2 holeA = Vector2.Lerp(Dent(ra), new Vector2(0.5f, 1f) * Dent(rf), one), holeB = Vector2.Lerp(Dent(rb), new Vector2(0.5f, 1f) * Dent(rf), one);
+            var wellA = new Vector4(dentA.x, dentA.z, holeA.x, holeA.y); var wellB = new Vector4(dentB.x, dentB.z, holeB.x, holeB.y);
+            float Rest(Vector3 at, float r) => r * 0.9f - SheetDrop(at, wellA, wellB);
             var turned = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
-            bodyA.localPosition = a + Vector3.up * lift; bodyB.localPosition = b + Vector3.up * lift;
+            bodyA.localPosition = a + Vector3.up * Rest(a, ra); bodyB.localPosition = b + Vector3.up * Rest(b, rb);
             // (A neutron star is pulled out of round toward the other as they close: a black hole's horizon is not.)
             float near = Mathf.Clamp01((2.4f * touch - sep) / (1.4f * touch));
             Vector3 Shape(bool star, float r) { float pull = star ? 1f + 0.35f * near : 1f; return new Vector3(2f * r * pull, 2f * r / Mathf.Sqrt(pull), 2f * r / Mathf.Sqrt(pull)); }
@@ -880,14 +949,13 @@ namespace Gwosc
                 float along = Mathf.Lerp(1f + 0.5f * (1f - grown), 1f + wobble, grown);
                 remnant.localScale = 2f * rf * grown * new Vector3(along, 1f - 0.3f * wobble, 1f - wobble);
                 Vector3 contact = 0.5f * ((a - dir * ra) + (b + dir * rb));
-                remnant.localPosition = Vector3.Lerp(contact, Vector3.zero, grown) + Vector3.up * lift;
+                Vector3 centreAt = Vector3.Lerp(contact, Vector3.zero, grown);
+                remnant.localPosition = centreAt + Vector3.up * Rest(centreAt, rf * Mathf.Max(grown, 0.3f));
             }
             // The sheet goes from two dents to one without a step: the two dents close on the middle and even out
             // as the two bodies become one (they were put at the middle, and made equal, in one frame).
-            float one = Mathf.SmoothStep(0f, 1f, fused);
-            Vector3 dentA = a * (1f - one), dentB = b * (1f - one);
-            sheetMaterial.SetVector("_BodyA", new Vector4(dentA.x, dentA.z, Mathf.Lerp((float)(Binary.M1 / Binary.Total), 0.5f, one), 0f));
-            sheetMaterial.SetVector("_BodyB", new Vector4(dentB.x, dentB.z, Mathf.Lerp((float)(Binary.M2 / Binary.Total), 0.5f, one), 0f));
+            sheetMaterial.SetVector("_BodyA", wellA);
+            sheetMaterial.SetVector("_BodyB", wellB);
             sheetMaterial.SetFloat("_T", (float)t);
             // (The sheet in its colour: dark where it is flat, lighter on the crests, darker in the troughs, pale lines.)
             Color c = sheetColour;
@@ -896,7 +964,7 @@ namespace Gwosc
             sheetMaterial.SetColor("_Crest", Color.Lerp(c, Color.white, 0.3f));
             sheetMaterial.SetColor("_Trough", c * 0.22f);
             // (After the merger the ripples start a little way out: the sheet's cells are too coarse for them nearer.)
-            sheetMaterial.SetFloat("_Near", Mathf.Lerp(Mathf.Max(sep, 1.5f), 3f, one));   // (as smoothly: it doubled at the instant they were one)
+            sheetMaterial.SetFloat("_Near", Mathf.Lerp(Mathf.Max(0.6f * sep, 1.5f), 3f, one));   // (in squares: from just inside the orbit; the whole separation hid them once a square was 75 km)   // (as smoothly: it doubled at the instant they were one)
             double f = Binary.Frequency(t);
             if (ringing)
             {
@@ -920,8 +988,8 @@ namespace Gwosc
                     LabelsArePair = true;
                     Color ca = StarA ? new Color(0.8f, 0.9f, 1f) : Color.white, cb = StarB ? new Color(0.8f, 0.9f, 1f) : Color.white;
                     ca.a = cb.a = labelShown;
-                    Labels.Add((transform.TransformPoint(a + Vector3.up * lift), Named(KindA, preset.m1, RadiusAKm, SpinA), ca));
-                    Labels.Add((transform.TransformPoint(b + Vector3.up * lift), Named(KindB, preset.m2, RadiusBKm, SpinB), cb));
+                    Labels.Add((transform.TransformPoint(bodyA.localPosition), Named(KindA, preset.m1, RadiusAKm, SpinA), ca));
+                    Labels.Add((transform.TransformPoint(bodyB.localPosition), Named(KindB, preset.m2, RadiusBKm, SpinB), cb));
                 }
             }
             else if (!merged) Caption = "Coalescence. The two touch and become one: " + (ns ? "the stars are pulled out of round and run together." : StarB ? "the star is torn and falls into the black hole." : "one horizon forms round both.");
@@ -936,9 +1004,9 @@ namespace Gwosc
             arm.localPosition = way * (0.1f * times);
         }
 
-        /// <summary>The wave at the Earth in one tint, lighter at a crest and darker at a trough: the colours on the
-        /// globe are the observatories' alone.</summary>
-        static Color WaveColour(float crest) => Color.Lerp(new Color(0.3f, 0.45f, 0.7f), new Color(0.88f, 0.94f, 1f), Mathf.Clamp01(0.5f + 0.5f * crest));
+        /// <summary>The wave at the Earth in grey, lighter at a crest and darker at a trough: the colours on the
+        /// globe are the observatories' alone (their L and ring).</summary>
+        static Color WaveColour(float crest) => Color.Lerp(new Color(0.4f, 0.42f, 0.46f), new Color(0.85f, 0.86f, 0.88f), Mathf.Clamp01(0.5f + 0.5f * crest));
 
         /// <summary>The two ways across the wave's line of travel along which it stretches and squeezes (the plus polarisation as drawn).</summary>
         public void Polarisation(out Vector3 across, out Vector3 upward)
@@ -1020,7 +1088,7 @@ namespace Gwosc
                 double crest = Binary.Crest(k);
                 for (int half = 0; half < 2; half++)
                 {
-                    // (The crest, then the trough half way to the next.)
+                    // (The crest, then the trough half way to the next: wider across at a crest, taller at a trough.)
                     double when = half == 0 ? crest : 0.5 * (crest + Binary.Crest(k + 1));
                     float loud = (float)(Binary.Amplitude(when) / Binary.PeakAmplitude);
                     if (loud < 0.02f) continue;
@@ -1034,11 +1102,30 @@ namespace Gwosc
                     var ring = planes[used++];
                     ring.gameObject.SetActive(true);
                     ring.SetPositions(ringPoints);
-                    var colour = WaveColour(half == 0 ? 1f : -1f); colour.a = 0.2f + 0.8f * loud;
-                    ring.startColor = ring.endColor = colour;
+                    var white = Color.white; white.a = 0.15f + 0.65f * loud;
+                    ring.startColor = ring.endColor = white;
                 }
             }
             for (int i = used; i < planes.Count; i++) planes[i].gameObject.SetActive(false);
+            // The ring on the ground at an observatory: each point moved by the wave there (stretched along `across`,
+            // squeezed along `upward`, as much as the arms are) and kept on the ground (what can be measured there).
+            void Ground(LineRenderer ring, GwDetector d, Color colour)
+            {
+                double late = GwDetectors.Arrival(d, Travel);
+                float wave = (float)(Binary.Strain(t - late) / Binary.PeakAmplitude), loud = (float)(Binary.Amplitude(t - late) / Binary.PeakAmplitude);
+                Vector3 up = d.Up, middle = up * (GlobeRadius * 1.015f);
+                for (int j = 0; j < ringPoints.Length; j++)
+                {
+                    float a = j * 2f * Mathf.PI / ringPoints.Length;
+                    Vector3 n = d.North * Mathf.Cos(a) + d.East * Mathf.Sin(a);
+                    Vector3 moved = n + 0.5f * wave * (across * Vector3.Dot(across, n) - upward * Vector3.Dot(upward, n));
+                    ringPoints[j] = middle + Vector3.ProjectOnPlane(moved, up) * RingRadius;
+                }
+                ring.SetPositions(ringPoints);
+                colour.a *= 0.5f + 0.5f * Mathf.Clamp01(loud);
+                ring.startColor = ring.endColor = colour;
+            }
+            for (int i = 0; i < idle.Count; i++) Ground(idleRings[i], idle[i], IdleRing);
 
             double first = double.MaxValue; foreach (double a in Arrival) first = System.Math.Min(first, a);
             int reached = 0;
@@ -1055,6 +1142,8 @@ namespace Gwosc
                 {
                     Stretch(mark.GetChild(0), 1f + 0.6f * measured); Stretch(mark.GetChild(1), 1f - 0.6f * measured);
                 }
+                // Its ring on the ground: in its colour, grey while it is put off.
+                Ground(rings[i], detectors[i], on ? ColourOf(detectors[i]) : IdleRing);
                 string text = !on ? $"{detectors[i].Name}: off" : hit && !DirectionAssumed ? $"{detectors[i].Name}  +{(Arrival[i] - first) * 1000.0:0.0} ms" : detectors[i].Name;
                 if (Faces(detectors[i].Up)) Labels.Add((earthRoot.transform.TransformPoint(detectors[i].Up * (GlobeRadius * 1.1f)), text, on && hit ? ColourOf(detectors[i]) : new Color(0.8f, 0.8f, 0.8f, on ? 1f : 0.6f)));
             }
@@ -1105,9 +1194,18 @@ namespace Gwosc
             float h = (float)(Binary.Strain(t - late) / Binary.PeakAmplitude);
             // (An arm of 4 km changes by a thousandth of a proton's width; drawn here as half a unit of 8.)
             float shift = 0.45f * h;
-            etmX.localPosition = new Vector3(Arm + shift, 0f, 0f); etmY.localPosition = new Vector3(0f, 0f, Arm - shift);
-            beamX.SetPosition(0, Vector3.zero); beamX.SetPosition(1, new Vector3(Arm + shift, 0f, 0f));
-            beamY.SetPosition(0, Vector3.zero); beamY.SetPosition(1, new Vector3(0f, 0f, Arm - shift));
+            // (On a pendulum: a mass moved along its arm rises a little on the arc of its wires, which lean with it.)
+            float rise = WireLength - Mathf.Sqrt(WireLength * WireLength - shift * shift);
+            etmX.localPosition = new Vector3(Arm + shift, rise, 0f); etmY.localPosition = new Vector3(0f, rise, Arm - shift);
+            beamX.SetPosition(0, Vector3.zero); beamX.SetPosition(1, new Vector3(Arm + shift, rise, 0f));
+            beamY.SetPosition(0, Vector3.zero); beamY.SetPosition(1, new Vector3(0f, rise, Arm - shift));
+            for (int side = 0; side < 2; side++)
+            {
+                float z = side == 0 ? -MirrorRadius : MirrorRadius;
+                wiresX[side].SetPosition(1, new Vector3(Arm + shift, rise, z));
+                wiresY[side].SetPosition(1, new Vector3(z, rise, Arm - shift));
+            }
+
             float phase = 2.6f * h, lightOut = Mathf.Sin(0.5f * phase); lightOut *= lightOut;
             fringeMaterial.SetFloat("_Phase", phase);
             beamOut.startColor = beamOut.endColor = new Color(1f, 0.25f, 0.18f, 0.08f + 0.9f * lightOut);
