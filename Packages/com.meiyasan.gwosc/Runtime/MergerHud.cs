@@ -25,6 +25,7 @@ namespace Gwosc
         VisualElement bar; Button pause, next, loop, fast;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
         VisualElement ifoBar, spectro; Texture2D spectroShown;
+        VisualElement banner; Label bannerHead, bannerLine;
         // (The strip shows the strain or its Q-transform, one at a time, by the switch on its head.)
         bool showQ; Button strainButton, qButton;
         // (The side menu's width and the strip's height, dragged by their handles; kept for the next time.)
@@ -106,6 +107,9 @@ namespace Gwosc
             plots.Add(canvas);
             screen.Add(plots);
             card = Lbl("", "card"); screen.Add(card);
+            banner = El("banner", SimHudBar.KeepClass); banner.pickingMode = PickingMode.Ignore;   // (kept by the bar: it is shown when the bar has put the menu away)
+            bannerHead = Lbl("", "banner-head"); bannerLine = Lbl("", "banner-line");
+            banner.Add(bannerHead); banner.Add(bannerLine); screen.Add(banner);
             // The handles: between the side menu and the strip (the menu's width), and over the strip (its height).
             sideHandle = new HudHandle(true, at => { panelWidth = Mathf.Clamp(at.x - Margin - 0.5f * Gap, 260f, Mathf.Max(300f, 0.55f * screen.layout.width)); Lay(); }, Keep);
             plotsHandle = new HudHandle(false, at => { plotsHeight = Mathf.Clamp(screen.layout.height - Margin - at.y, 160f, Mathf.Max(200f, screen.layout.height - 90f)); Lay(); }, Keep);
@@ -563,7 +567,7 @@ namespace Gwosc
             string whose = Headed(director.Rows.Count > 0 ? director.Rows[0].name ?? "" : "");
             var title = Lbl($"Q-transform (Q = {MergerDirector.SpectrogramQ:0}): {whose}", "spectro-title");
             spectro.Add(title); spectroLabels.Add(title);
-            var merger = Lbl(sideShown ? "merger" : $"merger of {director.EventName}", "spectro-merger");
+            var merger = Lbl("merger", "spectro-merger");
             spectro.Add(merger); spectroLabels.Add(merger);
         }
 
@@ -646,8 +650,19 @@ namespace Gwosc
             }
         }
 
-        // A strip's title, headed by the event and its signal to noise while the side menu (which names them) is put away.
-        string Headed(string title) => sideShown ? title : $"{director.Who} | {title}";
+        // (The strips are titled by their recording alone: the event is named by the banner, or by the side menu.)
+        static string Headed(string title) => title;
+
+        // The banner at the top left while the side menu (which names the event) is put away: the event and its time
+        // in UTC, large, and under it the parameter estimate in use.
+        void Banner()
+        {
+            banner.style.display = sideShown ? DisplayStyle.None : DisplayStyle.Flex;
+            if (sideShown) return;
+            string head = director.Headline, line = director.Parameters;
+            if (bannerHead.text != head) bannerHead.text = head;
+            if (bannerLine.text != line) bannerLine.text = line;
+        }
 
         void Titles()
         {
@@ -722,7 +737,7 @@ namespace Gwosc
             if (caption.text != director.Caption) caption.text = director.Caption;
             card.text = director.Intro > 0f ? director.Caption : "";
             canvas.MarkDirtyRepaint();
-            Spectro(); spectro.MarkDirtyRepaint(); Handles();
+            Spectro(); spectro.MarkDirtyRepaint(); Handles(); Banner();
             if (!Application.isPlaying || cam == null) { Tags(false); return; }
 
             // (Tab puts the side panel away; the strip of the wave stays.)

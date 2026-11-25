@@ -239,3 +239,8 @@
 .side .unity-scroller--vertical .unity-scroller__slider { margin: 0; }
 .side .unity-scroller--vertical .unity-base-slider__tracker { border-width: 0; background-color: rgba(255, 255, 255, 0.05); border-radius: 4px; }
 .side .unity-scroller--vertical .unity-base-slider__dragger { left: 0; width: 8px; border-width: 0; border-radius: 4px; background-color: rgba(255, 255, 255, 0.28); }
+
+/* The event while the side menu is put away: its name and time, and the parameter estimate. */
+.banner { position: absolute; left: 76px; top: 16px; max-width: 38%; padding: 8px 14px 8px 14px; border-radius: 10px; background-color: rgba(8, 10, 16, 0.6); }
+.banner-head { font-size: 26px; -unity-font-style: bold; color: #ffffff; padding: 0; margin: 0; white-space: nowrap; }
+.banner-line { font-size: 15px; color: rgba(255, 255, 255, 0.85); padding: 0; margin: 2px 0 0 0; white-space: normal; }

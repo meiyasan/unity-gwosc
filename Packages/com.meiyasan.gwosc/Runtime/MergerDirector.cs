@@ -272,7 +272,22 @@ namespace Gwosc
         public string EventName => Chosen.name;
         /// <summary>The network's signal to noise for the event in use (0: not known).</summary>
         public double Snr => preset.snr;
-        /// <summary>The event, when it reached the Earth and its signal to noise, as the strips are headed while the side menu is put away: "GW170814, 2017-08-14 10:30:43 UTC (network SNR 17.7)".</summary>
+        /// <summary>The event and when it reached the Earth: "GW170814   2017-08-14 10:30:43 UTC".</summary>
+        public string Headline => preset.name + (preset.gps > 0.0 ? $"   {GwoscCatalog.Utc(preset.gps):yyyy-MM-dd HH:mm:ss} UTC" : "");
+        /// <summary>The parameter estimate in use, on one line: the masses at the source, the distance and redshift,
+        /// the network's signal to noise, the remnant's mass and spin (from the model), and whose estimate it is.</summary>
+        public string Parameters
+        {
+            get
+            {
+                if (Binary == null) return "";
+                var f = Fetched;
+                string by = f != null && f.estimates != null && f.estimate >= 0 && f.estimate < f.estimates.Count ? $"   Estimate: {f.estimates[f.estimate].Label}" : f == null ? "   Estimate: discovery paper" : "   Estimate: GWOSC catalogue";
+                string snr = preset.snr > 0.0 ? $"   Network SNR {preset.snr:0.#}" : "";
+                return $"{preset.m1:0.#} + {preset.m2:0.#} solar masses   {preset.mpc:0} Mpc (z = {preset.z:0.###}){snr}   Remnant {Binary.FinalMass / (1.0 + preset.z):0.#} solar masses, spin {Binary.FinalSpin:0.00}{by}";
+            }
+        }
+        /// <summary>The event, when it reached the Earth and its signal to noise, on one line.</summary>
         public string Who => preset.name + (preset.gps > 0.0 ? $", {GwoscCatalog.Utc(preset.gps):yyyy-MM-dd HH:mm:ss} UTC" : "") + (preset.snr > 0.0 ? $" (network SNR {preset.snr:0.#})" : "");
         public string About
         {
@@ -1338,7 +1353,7 @@ namespace Gwosc
             Labels.Add((b.TransformPoint(new Vector3(0f, 0.8f, -3f)), "Photodetector", Color.white));
             // Which observatory this is and where: the Earth view shows them all, this one is inside one of them.
             string place = $"{Mathf.Abs(here.Latitude):0.00} {(here.Latitude >= 0f ? "N" : "S")}, {Mathf.Abs(here.Longitude):0.00} {(here.Longitude >= 0f ? "E" : "W")}";
-            Labels.Add((b.TransformPoint(new Vector3(4.2f, 2.3f, 4.2f)), $"{here.Name} ({here.Code})  {place}" + (DirectionAssumed ? "" : $"  arrival: {(late - first) * 1000.0:0.0} ms after the first detector"), ColourOf(here)));
+            Labels.Add((b.TransformPoint(new Vector3(-2.6f, -1.4f, -2.6f)), $"{here.Name} ({here.Code})  {place}" + (DirectionAssumed ? "" : $"  arrival: {(late - first) * 1000.0:0.0} ms after the first detector"), ColourOf(here)));
             // (The model is the pair seen face on from overhead; averaged over how it may lie and where, a detector feels 2/5 of that.)
             double armKm = here.Code == "G1" ? 0.6 : here.Code == "V1" || here.Code == "K1" ? 3.0 : 4.0;
             Caption = $"In {here.Name}, one arm becomes longer and the other arm becomes shorter. At the peak, the difference is approximately {0.4 * Binary.PeakAmplitude * armKm * 1000.0 * 1e18:0.0} attometres ({armKm:0} km arms).";
