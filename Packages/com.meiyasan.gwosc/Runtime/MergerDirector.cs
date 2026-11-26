@@ -228,6 +228,10 @@ namespace Gwosc
         readonly List<Object> made = new();
         GameObject sourceRoot, earthRoot, benchRoot;
         Material sheetMaterial, fringeMaterial;
+        Transform darkPort;
+        // (Beside the photodetector, which is at (0, 0, -3) on the bench, toward the screen's right as the view's yaw
+        // of 45 degrees has it: over it, the screen covered the Y arm's input mirror.)
+        static readonly Vector3 DarkPortAt = new(1.4f, 0.55f, -4.4f);
         Transform bodyA, bodyB, remnant, etmX, etmY, gammaPlane;
         Material bodyAMat, bodyBMat, remnantMat;
         readonly List<Transform> marks = new();
@@ -787,7 +791,9 @@ namespace Gwosc
                 }
             }
             fringeMaterial = Mat(fringe, "GWOSC/Fringe");
-            Part("Light at the dark port", b, PrimitiveType.Quad, new Vector3(2.2f, 0.9f, -4.6f), Vector3.one * 1.9f, fringeMaterial, Quaternion.Euler(20f, 45f, 0f));
+            // What the photodetector sees, on a small screen just over it and turned to the camera each frame (it
+            // floated beside the bench, tilted and joined to nothing).
+            darkPort = Part("Light at the photodetector", b, PrimitiveType.Quad, DarkPortAt, Vector3.one * 1.3f, fringeMaterial);
             var light = Mat(null, "Sprites/Default");
             LineRenderer Beam(string name, float width)
             {
@@ -1432,13 +1438,17 @@ namespace Gwosc
 
             float phase = 2.6f * h, lightOut = Mathf.Sin(0.5f * phase); lightOut *= lightOut;
             fringeMaterial.SetFloat("_Phase", phase);
+            var viewer = Camera.main;
+            if (viewer != null && darkPort != null) darkPort.rotation = Quaternion.LookRotation(darkPort.position - viewer.transform.position, viewer.transform.up);
             beamOut.startColor = beamOut.endColor = new Color(1f, 0.25f, 0.18f, 0.08f + 0.9f * lightOut);
             var b = benchRoot.transform;
             Labels.Add((b.TransformPoint(new Vector3(-3.2f, 0.7f, 0f)), "Laser", Color.white));
             Labels.Add((b.TransformPoint(new Vector3(0f, 0.8f, 0f)), "Beam splitter", Color.white));
             Labels.Add((b.TransformPoint(new Vector3(Arm + shift, 1.1f, 0f)), "Test mass", Color.white));
             Labels.Add((b.TransformPoint(new Vector3(0f, 1.1f, Arm - shift)), "Test mass", Color.white));
-            Labels.Add((b.TransformPoint(new Vector3(0f, 0.8f, -3f)), "Photodetector", Color.white));
+            Labels.Add((b.TransformPoint(new Vector3(0f, -0.55f, -3f)), "Photodetector", Color.white));
+            // (How much of the light can reach it: none while the arms are equal.)
+            Labels.Add((b.TransformPoint(DarkPortAt + Vector3.up * 0.85f), lightOut < 0.005f ? "Light at the photodetector: dark" : $"Light at the photodetector: {lightOut * 100f:0}%", new Color(1f, 0.55f, 0.45f)));
             // Which observatory this is and where: the Earth view shows them all, this one is inside one of them.
             string place = $"{Mathf.Abs(here.Latitude):0.00} {(here.Latitude >= 0f ? "N" : "S")}, {Mathf.Abs(here.Longitude):0.00} {(here.Longitude >= 0f ? "E" : "W")}";
             Labels.Add((b.TransformPoint(new Vector3(-2.6f, -1.4f, -2.6f)), $"{here.Name} ({here.Code})  {place}" + (DirectionAssumed ? "" : $"  arrival: {(late - first) * 1000.0:0.0} ms after the first detector"), ColourOf(here)));
