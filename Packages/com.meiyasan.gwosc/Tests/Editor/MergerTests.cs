@@ -460,5 +460,18 @@ namespace Gwosc.Tests
             float h = Vector3.Dot(GwDetectors.Hanford.ArmX, GwDetectors.Livingston.ArmY);
             Assert.Greater(Mathf.Abs(h), 0.85f, "Hanford's x arm along Livingston's y arm");
         }
+
+        [Test]
+        public void TheQTransformTakesTheQThatFitsTheSignal()
+        {
+            // A burst of so many cycles (a sine-Gaussian of that Q) is best seen at about that Q: within a step.
+            foreach (double q0 in new[] { 5.66, 45.3 })
+            {
+                double f0 = 200.0, s0 = q0 / (2.0 * Math.PI * f0);
+                Func<double, double> burst = t => Math.Exp(-0.5 * (t / s0) * (t / s0)) * Math.Cos(2.0 * Math.PI * f0 * t);
+                double q = QTransform.BestQ(burst, -0.2, 0.2, 1024.0, k => Math.Max(16.0, 2.0 * k / (2.0 * Math.PI * 0.4)));
+                Assert.AreEqual(q0, q, q0 * 0.45, $"a burst of Q {q0}");
+            }
+        }
     }
 }

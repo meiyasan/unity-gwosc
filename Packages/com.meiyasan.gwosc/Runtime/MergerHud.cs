@@ -17,24 +17,28 @@ namespace Gwosc
         [SerializeField] MergerDirector director;
         [SerializeField] StyleSheet styleSheet;
         [Tooltip("The straight views the turning view locks onto.")] public SimViewSnap snap = new();
+        [Header("Shown")]
+        [Tooltip("The event's card at the top left (its name, time and parameters), while the side menu is put away.")] public bool eventCard = true;
+        [Tooltip("The names on the scene: the black holes, the detectors, the interferometer's parts.")] public bool sceneNames = true;
 
         SimViewTools tools;
         Camera cam;
         VisualElement screen, panel, plots, canvas;
         Label speed, time, caption, card, legend, fetchNote;
-        VisualElement bar; Button pause, next, loop, fast;
+        VisualElement bar; Button pause, loop, fast;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
         VisualElement ifoBar, spectro; Texture2D spectroShown;
         VisualElement banner, bannerCells; Label bannerName, bannerWhen; string bannerShown = "";
         // (The strip shows the strain or its Q-transform, one at a time, by the switch on its head.)
         bool showQ; Button strainButton, qButton;
         // (The side menu's width and the strip's height, dragged by their handles; kept for the next time.)
-        float panelWidth = 430f, plotsHeight = 330f;
-        HudHandle sideHandle, plotsHandle;
+        // (And the strip's left edge while the menu is put away: its own handle there.)
+        float panelWidth = 430f, plotsHeight = 330f, plotsLeft = 520f;
+        HudHandle sideHandle, plotsHandle, stripHandle;
         bool sideShown = true;
         // (Under 380 the menu's rows were cut on the right: its buttons and lists do not wrap.)
         const float Margin = 18f, Gap = 72f, MinPanelWidth = 380f;
-        const string WidthKey = "Gwosc.Hud.PanelWidth", HeightKey = "Gwosc.Hud.PlotsHeight", QKey = "Gwosc.Hud.ShowQ";
+        const string WidthKey = "Gwosc.Hud.PanelWidth", HeightKey = "Gwosc.Hud.PlotsHeight", LeftKey = "Gwosc.Hud.PlotsLeft", QKey = "Gwosc.Hud.ShowQ";
         readonly List<Label> spectroLabels = new();
         Slider seek; Label seekValue;
         string barShown = "";
@@ -69,6 +73,41 @@ namespace Gwosc
 
         public void Wire(MergerDirector d, StyleSheet sheet) { director = d; styleSheet = sheet; }
 
+        // ---- The HUD's parts in the Hierarchy, to be selected and saved as SVG --------------------------------------
+        static readonly (string part, string name)[] parts =
+        {
+            ("screen", "HUD: the whole screen"),
+            ("plots", "HUD: strip (strain, Q-transform)"),
+            ("side", "HUD: side menu"),
+            ("banner", "HUD: event banner"),
+        };
+
+        /// <summary>A part of the HUD by its name ("screen", "plots", "side", "banner"); null when there is none now.</summary>
+        public VisualElement Part(string part) => part switch
+        {
+            "screen" => screen,
+            "plots" => plots,
+            "side" => panel,
+            "banner" => banner,
+            _ => null,
+        };
+
+        // One object under the HUD's for each part: made once, kept over a reload of the scripts, not saved.
+        void Parts()
+        {
+            var have = new Dictionary<string, HudPart>();
+            foreach (var p in GetComponentsInChildren<HudPart>(true)) if (p.hud == this && !have.ContainsKey(p.part)) have[p.part] = p; else if (p.transform.parent == transform) DestroySoon(p.gameObject);
+            foreach (var (part, name) in parts)
+            {
+                if (have.ContainsKey(part)) continue;
+                var go = new GameObject(name) { hideFlags = Application.isPlaying ? HideFlags.None : HideFlags.DontSave };
+                go.transform.SetParent(transform, false);
+                var p = go.AddComponent<HudPart>(); p.hud = this; p.part = part;
+            }
+        }
+
+        static void DestroySoon(GameObject go) { if (Application.isPlaying) Destroy(go); else DestroyImmediate(go); }
+
         void OnEnable()
         {
             var root = GetComponent<UIDocument>().rootVisualElement;
@@ -89,19 +128,19 @@ namespace Gwosc
             strainButton = Btn("Strain", false, () => ShowQ(false)); strainButton.tooltip = "Show the strain against time";
             qButton = Btn("Q-transform", false, () => ShowQ(true)); qButton.tooltip = "Show the Q-transform: frequency against time";
             which.Add(strainButton); which.Add(qButton);
-            try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; } catch { }
+            try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); plotsLeft = PlayerPrefs.GetFloat(LeftKey, plotsLeft); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; } catch { }
             bar = El("seg"); head.Add(bar);
             plots.Add(head);
             // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
             spectro = El("spectro");
-            spectro.generateVisualContent += DrawSpectro;
-            spectro.tooltip = "Q-transform of the strip below (frequency up, on a log scale). Click or drag: go to that moment";
+            PanelSvg.Paint(spectro, DrawSpectro);
+            spectro.tooltip = "Q-transform of the strip below (frequency up, on a log scale). Click or drag: go to that moment and pause";
             Scrubbable(spectro);
             Transport();
             canvas = El("canvas");
-            canvas.generateVisualContent += Draw;
+            PanelSvg.Paint(canvas, Draw);
             // A click or a drag on the strip puts the clock there: back to any moment, or on.
-            canvas.tooltip = "Click or drag: go to that moment";
+            canvas.tooltip = "Click or drag: go to that moment and pause";
             Scrubbable(canvas);
             legend = Lbl("", "legend-line"); legend.style.top = 0; canvas.Add(legend);
             plots.Add(spectro);
@@ -117,8 +156,10 @@ namespace Gwosc
             // The handles: between the side menu and the strip (the menu's width), and over the strip (its height).
             sideHandle = new HudHandle(true, at => { panelWidth = Mathf.Clamp(at.x - Margin - 0.5f * Gap, MinPanelWidth, Mathf.Max(MinPanelWidth + 40f, 0.55f * screen.layout.width)); Lay(); }, Keep);
             plotsHandle = new HudHandle(false, at => { plotsHeight = Mathf.Clamp(screen.layout.height - Margin - at.y, 160f, Mathf.Max(200f, screen.layout.height - 90f)); Lay(); }, Keep);
-            screen.Add(sideHandle); screen.Add(plotsHandle);
+            stripHandle = new HudHandle(true, at => { plotsLeft = Mathf.Clamp(at.x + 4f, Margin, Mathf.Max(Margin, screen.layout.width - 420f)); Lay(); }, Keep);
+            screen.Add(sideHandle); screen.Add(plotsHandle); screen.Add(stripHandle);
             root.Add(screen);
+            Parts();
             cam = Camera.main;
             Build();
         }
@@ -206,6 +247,15 @@ namespace Gwosc
             auto.AddToClassList("toggle");
             auto.RegisterValueChangedCallback(e => director.autoAdvance = e.newValue);
             panel.Add(auto);
+            // (For a clean picture: the card at the top left and the names on the scene can be put away.)
+            var cardToggle = new Toggle("Show the event's card (with the menu put away)") { value = eventCard };
+            cardToggle.AddToClassList("toggle");
+            cardToggle.RegisterValueChangedCallback(e => eventCard = e.newValue);
+            panel.Add(cardToggle);
+            var namesToggle = new Toggle("Show the names on the scene") { value = sceneNames };
+            namesToggle.AddToClassList("toggle");
+            namesToggle.RegisterValueChangedCallback(e => sceneNames = e.newValue);
+            panel.Add(namesToggle);
             panel.Add(Lbl("SOUND", "section"));
             var live = new Toggle("Play the sound of the wave") { value = director.soundAsItPlays };
             live.AddToClassList("toggle");
@@ -235,12 +285,11 @@ namespace Gwosc
             });
             var marks = new VisualElement { pickingMode = PickingMode.Ignore };
             marks.style.position = Position.Absolute; marks.style.left = 0; marks.style.right = 0; marks.style.top = 0; marks.style.bottom = 0;
-            marks.generateVisualContent += ctx =>
+            PanelSvg.Paint(marks, (painter, r) =>
             {
-                var r = marks.contentRect;
                 var knob = pace.Q(className: "unity-base-slider__dragger");
                 float w = knob != null && knob.resolvedStyle.width > 0f ? knob.resolvedStyle.width : 10f;
-                var painter = ctx.painter2D; painter.lineWidth = 1.5f;
+                painter.lineWidth = 1.5f;
                 foreach (float stop in stops)
                 {
                     // (Where the cursor's middle is at that speed; the real speed's mark taller and brighter.)
@@ -250,7 +299,7 @@ namespace Gwosc
                     float half = one ? 9f : 6f;
                     painter.BeginPath(); painter.MoveTo(new Vector2(x, r.center.y - half)); painter.LineTo(new Vector2(x, r.center.y + half)); painter.Stroke();
                 }
-            };
+            });
             var track = pace.Q(className: "unity-base-slider__drag-container") ?? pace;
             track.Insert(0, marks);
             paceRow.Add(pace); paceRow.Add(paceValue);
@@ -353,7 +402,9 @@ namespace Gwosc
             return $"{director.EventName}/{director.stage}/{director.detector}/{buttons}/{director.pitch}/{director.sheetColour}/{director.Fetched?.estimate}/{director.evenPace}/{director.From:0.####}/{director.To:0.####}";
         }
 
-        // The bar over the plots, in icons: pause or play, the view again, round and round, the sound, the next view.
+        // The bar over the plots, in icons: pause or play, the view again, round and round, the sound. (The next view
+        // had a button here too, drawn as the game's bar's step on, top right, and taken for it: it is the Right
+        // Arrow key, the side menu's views, or Go to the next view automatically.)
         // (Space, left arrow, right arrow.)
         void Transport()
         {
@@ -390,31 +441,24 @@ namespace Gwosc
                     foreach (var (x, y) in new[] { (0.5f, -0.5f), (0.7f, 0.7f), (0.9f, -0.9f), (1.1f, 0.4f), (1.3f, -0.1f) }) p.LineTo(c + new Vector2(x, y) * u);
                     p.Stroke();
                 }));
-            next = Icon("Go to the next view (Right Arrow key)", () => director.Next(), (p, c, u) =>
-            {
-                Fill(p, c + new Vector2(-0.9f, -1f) * u, c + new Vector2(0.5f, 0f) * u, c + new Vector2(-0.9f, 1f) * u);
-                Fill(p, c + new Vector2(0.6f, -1f) * u, c + new Vector2(0.95f, -1f) * u, c + new Vector2(0.95f, 1f) * u, c + new Vector2(0.6f, 1f) * u);
-            });
-            bar.Add(next);
             barShown = "";
         }
 
         // A button drawn, not written: its picture in the button's ink (dark on the lit Next), in a square about its middle.
-        Button Icon(string tip, Action click, Action<Painter2D, Vector2, float> draw)
+        Button Icon(string tip, Action click, Action<HudPen, Vector2, float> draw)
         {
             var b = new Button(click) { focusable = false, tooltip = tip };
             b.AddToClassList("btn"); b.AddToClassList("small"); b.AddToClassList("icon-btn");
-            b.generateVisualContent += ctx =>
+            PanelSvg.Paint(b, (p, r) =>
             {
-                var p = ctx.painter2D; var r = b.contentRect;
                 var ink = b.ClassListContains("primary") ? new Color(0.1f, 0.08f, 0.03f) : new Color(0.94f, 0.94f, 0.92f);
                 p.fillColor = ink; p.strokeColor = ink; p.lineWidth = 2.2f; p.lineCap = LineCap.Round; p.lineJoin = LineJoin.Round;
                 draw(p, r.center, Mathf.Min(r.width, r.height) * 0.3f);
-            };
+            });
             return b;
         }
 
-        static void Fill(Painter2D p, params Vector2[] corners)
+        static void Fill(HudPen p, params Vector2[] corners)
         {
             p.BeginPath(); p.MoveTo(corners[0]);
             for (int i = 1; i < corners.Length; i++) p.LineTo(corners[i]);
@@ -435,7 +479,7 @@ namespace Gwosc
         }
 
         // Back to the start: a bar and two triangles pointing to it, as a player's.
-        static void ToStart(Painter2D p, Vector2 c, float u)
+        static void ToStart(HudPen p, Vector2 c, float u)
         {
             Fill(p, c + new Vector2(-1f, -0.8f) * u, c + new Vector2(-0.72f, -0.8f) * u, c + new Vector2(-0.72f, 0.8f) * u, c + new Vector2(-1f, 0.8f) * u);
             Fill(p, c + new Vector2(-0.68f, 0f) * u, c + new Vector2(0.16f, -0.8f) * u, c + new Vector2(0.16f, 0.8f) * u);
@@ -443,7 +487,7 @@ namespace Gwosc
         }
 
         // Repeat: a squared loop, an arrow along its top to the right and one along its foot to the left.
-        static void Repeat(Painter2D p, Vector2 c, float u)
+        static void Repeat(HudPen p, Vector2 c, float u)
         {
             float w = p.lineWidth; p.lineWidth = Mathf.Max(2f, 0.24f * u); p.lineCap = LineCap.Round; p.lineJoin = LineJoin.Round;
             p.BeginPath(); p.MoveTo(c + new Vector2(-0.95f, 0.2f) * u); p.LineTo(c + new Vector2(-0.95f, -0.5f) * u); p.LineTo(c + new Vector2(0.45f, -0.5f) * u); p.Stroke();
@@ -453,7 +497,7 @@ namespace Gwosc
             p.lineWidth = w;
         }
 
-        static void Turn(Painter2D p, Vector2 c, float radius, float from, float to)
+        static void Turn(HudPen p, Vector2 c, float radius, float from, float to)
         {
             p.BeginPath(); p.Arc(c, radius, from, to); p.Stroke();
             float a = to * Mathf.Deg2Rad;
@@ -461,7 +505,7 @@ namespace Gwosc
             Fill(p, end + along * (radius * 0.75f), end + radial * (radius * 0.5f) - along * (radius * 0.1f), end - radial * (radius * 0.5f) - along * (radius * 0.1f));
         }
 
-        static void Speaker(Painter2D p, Vector2 c, float u)
+        static void Speaker(HudPen p, Vector2 c, float u)
             => Fill(p, c + new Vector2(-1.2f, -0.4f) * u, c + new Vector2(-0.75f, -0.4f) * u, c + new Vector2(-0.2f, -0.95f) * u, c + new Vector2(-0.2f, 0.95f) * u, c + new Vector2(-0.75f, 0.4f) * u, c + new Vector2(-1.2f, 0.4f) * u);
 
         Button Btn(string text, bool on, Action click)
@@ -513,12 +557,22 @@ namespace Gwosc
         public static double TimeAt(float x, float width, float xMin, float xMax, float pen, double clock) =>
             clock + (xMin + Mathf.Clamp01(x / Mathf.Max(1f, width)) * (xMax - xMin) - pen);
 
-        void Scrub(float x)
+        // (x and width: on the element clicked, the strip or the Q-transform; the strip has no width while the
+        // Q-transform is shown in its place, and the Q-transform's clicks were measured on it.)
+        const float SnapToMerger = 8f;
+        void Scrub(float x, float width)
         {
             if (director == null || director.Rows.Count == 0) return;
             var row = director.Rows[0];
             // (The clock as the strip shows it: it may have run a frame past the view's end.)
-            director.Seek(TimeAt(x, canvas.contentRect.width, row.xMin, row.xMax, director.DrawnTo, System.Math.Min(director.T, director.To)));
+            double clock = System.Math.Min(director.T, director.To);
+            // A click on the merger's dashed line (within a few points of it) puts the clock on the merger itself.
+            if (!float.IsNaN(row.merger) && row.merger > row.xMin && row.merger < row.xMax)
+            {
+                float line = (row.merger - row.xMin) / (row.xMax - row.xMin) * width;
+                if (Mathf.Abs(x - line) <= SnapToMerger) { director.Seek(clock + (row.merger - director.DrawnTo)); return; }
+            }
+            director.Seek(TimeAt(x, width, row.xMin, row.xMax, director.DrawnTo, clock));
         }
 
         // The strain or its Q-transform in the strip.
@@ -529,12 +583,12 @@ namespace Gwosc
         {
             if (panel != null) panel.style.width = panelWidth;
             bool side = panel != null && panel.resolvedStyle.display != DisplayStyle.None;
-            float left = side ? Margin + panelWidth + Gap : 520f;
+            float left = side ? Margin + panelWidth + Gap : plotsLeft;
             plots.style.left = left; card.style.left = left;
             plots.style.height = plotsHeight;
         }
 
-        void Keep() { try { PlayerPrefs.SetFloat(WidthKey, panelWidth); PlayerPrefs.SetFloat(HeightKey, plotsHeight); PlayerPrefs.Save(); } catch { } }
+        void Keep() { try { PlayerPrefs.SetFloat(WidthKey, panelWidth); PlayerPrefs.SetFloat(HeightKey, plotsHeight); PlayerPrefs.SetFloat(LeftKey, plotsLeft); PlayerPrefs.Save(); } catch { } }
 
         // Each frame: the handles over their gaps (the menu's may be put away with Tab), the switch lit.
         void Handles()
@@ -546,17 +600,21 @@ namespace Gwosc
             if (side) { Rect sr = panel.layout; sideHandle.Place(new Rect(sr.xMax, sr.y, Mathf.Max(6f, pr.x - sr.xMax), sr.height)); }
             else sideHandle.Place(default, false);
             plotsHandle.Place(new Rect(pr.x, pr.y - 8f, pr.width, 8f));
+            // (With the menu away, the strip's left edge has a handle of its own: wider or narrower.)
+            if (side) stripHandle.Place(default, false); else stripHandle.Place(new Rect(pr.x - 10f, pr.y, 10f, pr.height));
             bool hasQ = director.Spectrogram != null;
             strainButton.EnableInClassList("on", !showQ || !hasQ); qButton.EnableInClassList("on", showQ && hasQ);
             qButton.SetEnabled(hasQ);
             canvas.style.display = showQ && hasQ ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
-        // A click or a drag on it puts the clock there (the strip and the Q-transform above it alike).
+        // A click or a drag on it puts the clock there and pauses it, to look at that moment (the strip and the
+        // Q-transform above it alike); Play (or Space) goes on from there.
         void Scrubbable(VisualElement e)
         {
-            e.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; scrubbing = true; e.CapturePointer(ev.pointerId); Scrub(ev.localPosition.x); ev.StopPropagation(); });
-            e.RegisterCallback<PointerMoveEvent>(ev => { if (scrubbing) Scrub(ev.localPosition.x); });
+            e.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; scrubbing = true; director.playing = false; e.CapturePointer(ev.pointerId); Scrub(e.WorldToLocal(ev.position).x - e.contentRect.x, e.contentRect.width); ev.StopPropagation(); });
+            // (Measured on the element itself: a press on one of its labels has the label's own position.)
+            e.RegisterCallback<PointerMoveEvent>(ev => { if (scrubbing) Scrub(e.WorldToLocal(ev.position).x - e.contentRect.x, e.contentRect.width); });
             e.RegisterCallback<PointerUpEvent>(ev => { if (!scrubbing) return; scrubbing = false; e.ReleasePointer(ev.pointerId); });
             e.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
         }
@@ -581,17 +639,17 @@ namespace Gwosc
                 spectro.Add(l); spectroLabels.Add(l);
             }
             string whose = Headed(director.Rows.Count > 0 ? director.Rows[0].name ?? "" : "");
-            var title = Lbl($"Q-transform (Q = {MergerDirector.SpectrogramQ:0}): {whose}", "spectro-title");
+            var title = Lbl($"Q-transform (Q = {director.SpectrogramQ:0.#}, the best of 4 to 64): {whose}", "spectro-title");
             spectro.Add(title); spectroLabels.Add(title);
             var merger = Lbl("merger", "spectro-merger");
             spectro.Add(merger); spectroLabels.Add(merger);
         }
 
         // Over the picture: what the clock has not reached yet darkened, and the merger's line.
-        void DrawSpectro(MeshGenerationContext ctx)
+        void DrawSpectro(HudPen p, Rect r)
         {
             if (director == null || director.Rows.Count == 0 || director.Spectrogram == null) return;
-            var p = ctx.painter2D; var r = spectro.contentRect; var row = director.Rows[0];
+            var row = director.Rows[0];
             float span = row.xMax - row.xMin, pen = Mathf.Clamp01((director.DrawnTo - row.xMin) / span) * r.width;
             p.fillColor = new Color(0.02f, 0.03f, 0.06f, 0.78f);
             p.BeginPath(); p.MoveTo(new Vector2(pen, 0f)); p.LineTo(new Vector2(r.width, 0f)); p.LineTo(new Vector2(r.width, r.height)); p.LineTo(new Vector2(pen, r.height)); p.ClosePath(); p.Fill();
@@ -625,11 +683,9 @@ namespace Gwosc
         }
 
         // The strips: each row's curves up to where the clock is, a dashed line at the merger, a dot at the pen.
-        void Draw(MeshGenerationContext ctx)
+        void Draw(HudPen p, Rect r)
         {
             if (director == null || director.Rows.Count == 0) return;
-            var p = ctx.painter2D;
-            var r = canvas.contentRect;
             int n = director.Rows.Count;
             const float gap = 10f;
             float h = (r.height - gap * (n - 1)) / n, to = director.DrawnTo;
@@ -673,8 +729,9 @@ namespace Gwosc
         // in UTC, large, and under it the parameter estimate in use.
         void Banner()
         {
-            banner.style.display = sideShown ? DisplayStyle.None : DisplayStyle.Flex;
-            if (sideShown) return;
+            bool show = !sideShown && eventCard;
+            banner.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!show) return;
             // (Made again only when what it says changes.)
             var cells = director.ParameterCells;
             var key = new System.Text.StringBuilder(director.EventName).Append(director.WhenUtc);
@@ -722,15 +779,13 @@ namespace Gwosc
         {
             if (director == null || screen == null) return;
             if (shown != Key()) { yaw = pitch = 0f; zoom = 1f; slide = Vector3.zero; Build(); }
-            // (The bar says what a press will do: at a view's end the next one is the lit button.)
             string barNow = $"{director.playing}/{director.Finished}/{director.loop}/{director.evenPace}";
             if (barNow != barShown)
             {
                 barShown = barNow;
-                next.EnableInClassList("primary", director.Finished && !director.loop);
                 loop.EnableInClassList("on", director.loop);
                 fast?.EnableInClassList("on", director.evenPace);
-                pause.MarkDirtyRepaint(); next.MarkDirtyRepaint(); loop.MarkDirtyRepaint();
+                pause.MarkDirtyRepaint(); loop.MarkDirtyRepaint();
             }
             if (Application.isPlaying)
             {
@@ -810,7 +865,7 @@ namespace Gwosc
             var root = GetComponent<UIDocument>().rootVisualElement;
             int used = 0;
             placed.Clear();
-            if (place && root?.panel != null)
+            if (place && sceneNames && root?.panel != null)
             {
                 // The pair's two names: each beside its own body, on the side away from the other, so they go
                 // round with the bodies and are never over each other nor change places.

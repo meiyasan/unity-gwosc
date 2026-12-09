@@ -6,6 +6,9 @@ namespace Gwosc
 {
     public enum MergerEvent { GW150914, GW170817 }
 
+    /// <summary>Drawn in the Inspector as a list of the event's observatories, by name, in place of a number.</summary>
+    public sealed class ObservatoryAttribute : PropertyAttribute { }
+
     /// <summary>The story's four views: the pair merging, the wave crossing the Earth, an interferometer feeling it, the remnant's tones.</summary>
     public enum MergerStage { Source, Earth, Detector, Tones }
 
@@ -62,22 +65,27 @@ namespace Gwosc
     public class MergerDirector : MonoBehaviour, ISimTransport
     {
         // The game's bar (SimHudBar): pause on the event's own clock, and steps both ways, each what a tenth of a
-        // second would show at the clock's speed there, so a step is as fine where the clock is slow.
+        // second would show at the clock's speed there, so a step is as fine where the clock is slow; but never less
+        // than a 150th of the view (in its deep slow motion a step was a fraction of a millisecond: nothing moved,
+        // and the buttons seemed not to work).
         bool ISimTransport.Playing { get => playing; set => playing = value; }
         bool ISimTransport.CanStepBack => Binary != null && T > From;
         void ISimTransport.Step(int direction)
         {
             if (Binary == null) return;
             double span = 0.1 * System.Math.Max(1e-7, warp.speed.Evaluate((float)T)) * Mathf.Max(0.05f, pace);
-            Seek(T + direction * span);
+            span = System.Math.Max(span, (To - From) / StepsInView);
+            Seek(System.Math.Min(T, To) + direction * span);
         }
+        /// <summary>The fewest steps of the game's bar a view takes from its start to its end.</summary>
+        public const double StepsInView = 150.0;
 
         public MergerEvent merger = MergerEvent.GW150914;
         public MergerStage stage = MergerStage.Source;
         public bool playing = true;
-        [Tooltip("Go on to the next view by itself when one is over (off: it waits for Next, so there is time to talk).")] public bool autoAdvance;
+        [Tooltip("Go on to the next view by itself when one is over (off: it waits for the Right Arrow key or a view chosen in the side menu, so there is time to talk).")] public bool autoAdvance;
         [Tooltip("A view that is over starts again by itself, round and round.")] public bool loop;
-        [Tooltip("The observatory shown in the Interferometer view: its place in the event's order of arrival.")] [Min(0)] public int detector;
+        [Tooltip("The interferometer shown in the Interferometer view: one of the event's observatories, in their order of arrival.")] [Observatory] public int detector;
         [Tooltip("More events, from GWOSC's catalogue; one fetched by its name is added to them.")] public List<MergerCustom> events = Catalogue();
         [Tooltip("Which of those is in use, when one is.")] public int chosen;
         [Tooltip("One of those is in use, not GW150914 or GW170817.")] public bool useFetched;
@@ -130,8 +138,9 @@ namespace Gwosc
         public Texture2D Spectrogram { get; private set; }
         public float SpectrogramLow { get; private set; } = 16f;
         public float SpectrogramHigh { get; private set; } = 1024f;
-        /// <summary>The Q of the spectrogram: so many cycles in each window (8: as LIGO's own plots).</summary>
-        public const float SpectrogramQ = 8f;
+        /// <summary>The Q of the spectrogram: so many cycles in each window. Not fixed: the best of 4 to 64 for the
+        /// signal shown (<see cref="QTransform.BestQ"/>), as gwpy and the Omega scans choose it.</summary>
+        public float SpectrogramQ { get; private set; } = 8f;
         public float DrawnTo { get; private set; }
         public readonly List<(Vector3 at, string text, Color colour)> Labels = new();
         public Vector3 ViewTarget { get; private set; }
@@ -600,7 +609,7 @@ namespace Gwosc
         void MakeSource()
         {
             sourceRoot = Make("Source", null);
-            var sheet = Make("Sheet of space", sourceRoot.transform);
+            var sheet = Make("Spacetime and the wave", sourceRoot.transform);
             const int n = 200;
             var verts = new Vector3[(n + 1) * (n + 1)]; var tris = new int[n * n * 6];
             for (int z = 0; z <= n; z++)
@@ -756,57 +765,74 @@ namespace Gwosc
 
         void MakeBench()
         {
+            // A tree, as the parts belong together: the laser with its beam, each arm with its two hanging masses
+            // (each mass with its bar and wires) and its beam, the photodetector with the beam into it and the
+            // screen of what it sees. Every group sits at the bench's origin unturned, so all positions here are
+            // the bench's own.
             benchRoot = Make("Interferometer", null);
             var b = benchRoot.transform;
             var metal = Glow(new Color(0.16f, 0.18f, 0.22f), new Color(0.5f, 0.55f, 0.65f), 2f);
             var glass = Glow(new Color(0.35f, 0.55f, 0.7f), new Color(0.85f, 0.95f, 1f), 1.5f);
+            var wireMat = Mat(null, "Sprites/Default");
+            var light = Mat(null, "Sprites/Default");
             Quaternion alongX = Quaternion.Euler(0f, 0f, 90f), alongZ = Quaternion.Euler(90f, 0f, 0f);
             Vector3 mirror = new(0.9f, 0.07f, 0.9f);
-            Part("Laser", b, PrimitiveType.Cube, new Vector3(-3.2f, 0f, 0f), new Vector3(1.4f, 0.5f, 0.5f), metal);
-            Part("Beam splitter", b, PrimitiveType.Cube, Vector3.zero, new Vector3(0.9f, 0.6f, 0.05f), glass, Quaternion.Euler(0f, 45f, 0f));
-            Part("Photodetector", b, PrimitiveType.Cube, new Vector3(0f, 0f, -3f), new Vector3(0.6f, 0.6f, 0.4f), metal);
-            Part("Inner mass X", b, PrimitiveType.Cylinder, new Vector3(1.4f, 0f, 0f), mirror, glass, alongX);
-            Part("Inner mass Y", b, PrimitiveType.Cylinder, new Vector3(0f, 0f, 1.4f), mirror, glass, alongZ);
-            etmX = Part("Test mass X", b, PrimitiveType.Cylinder, new Vector3(Arm, 0f, 0f), mirror, glass, alongX);
-            etmY = Part("Test mass Y", b, PrimitiveType.Cylinder, new Vector3(0f, 0f, Arm), mirror, glass, alongZ);
-            // Each mass hangs as a pendulum: two wires from the ends of a bar over it down to its two sides, so it
-            // is held level between them; an end mass's wires lean as the wave moves it along its arm.
-            var wireMat = Mat(null, "Sprites/Default");
-            LineRenderer Wire(string name)
+            Transform Group(string name, Transform parent) => Make(name, parent).transform;
+            LineRenderer Beam(string name, Transform parent, float width)
             {
-                var w = Make(name, b).AddComponent<LineRenderer>();
-                w.sharedMaterial = wireMat; w.useWorldSpace = false; w.widthMultiplier = 0.025f; w.positionCount = 2;
-                w.startColor = w.endColor = new Color(0.62f, 0.66f, 0.74f); w.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                return w;
-            }
-            foreach (var (at, across, end) in new[] { (new Vector3(Arm, 0f, 0f), Vector3.forward, 1), (new Vector3(0f, 0f, Arm), Vector3.right, 2), (new Vector3(1.4f, 0f, 0f), Vector3.forward, 0), (new Vector3(0f, 0f, 1.4f), Vector3.right, 0) })
-            {
-                Part("Bar", b, PrimitiveType.Cube, at + Vector3.up * WireLength, Vector3.one * 0.08f + across * (2f * MirrorRadius + 0.2f), metal);
-                for (int side = 0; side < 2; side++)
-                {
-                    var w = Wire("Wire");
-                    Vector3 edge = at + across * (side == 0 ? -MirrorRadius : MirrorRadius);
-                    w.SetPosition(0, edge + Vector3.up * WireLength); w.SetPosition(1, edge);
-                    if (end == 1) wiresX[side] = w; else if (end == 2) wiresY[side] = w;
-                }
-            }
-            fringeMaterial = Mat(fringe, "GWOSC/Fringe");
-            // What the photodetector sees, on a small screen just over it and turned to the camera each frame (it
-            // floated beside the bench, tilted and joined to nothing).
-            darkPort = Part("Light at the photodetector", b, PrimitiveType.Quad, DarkPortAt, Vector3.one * 1.3f, fringeMaterial);
-            var light = Mat(null, "Sprites/Default");
-            LineRenderer Beam(string name, float width)
-            {
-                var line = Make(name, b).AddComponent<LineRenderer>();
+                var line = Make(name, parent).AddComponent<LineRenderer>();
                 line.sharedMaterial = light; line.useWorldSpace = false; line.widthMultiplier = width; line.positionCount = 2; line.numCapVertices = 4;
                 line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 return line;
             }
-            var feed = Beam("Laser beam", 0.07f); feed.SetPosition(0, new Vector3(-2.5f, 0f, 0f)); feed.SetPosition(1, Vector3.zero);
+            LineRenderer Wire(string name, Transform parent)
+            {
+                var w = Make(name, parent).AddComponent<LineRenderer>();
+                w.sharedMaterial = wireMat; w.useWorldSpace = false; w.widthMultiplier = 0.025f; w.positionCount = 2;
+                w.startColor = w.endColor = new Color(0.62f, 0.66f, 0.74f); w.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                return w;
+            }
+            // Each mass hangs as a pendulum: two wires from the ends of a bar over it down to its two sides, so it
+            // is held level between them; an end mass's wires lean as the wave moves it along its arm.
+            Transform Hung(string name, Transform arm, Vector3 at, Vector3 across, Quaternion turn, LineRenderer[] wires)
+            {
+                var suspension = Group(name, arm);
+                var mass = Part("Mirror", suspension, PrimitiveType.Cylinder, at, mirror, glass, turn);
+                Part("Bar", suspension, PrimitiveType.Cube, at + Vector3.up * WireLength, Vector3.one * 0.08f + across * (2f * MirrorRadius + 0.2f), metal);
+                for (int side = 0; side < 2; side++)
+                {
+                    var w = Wire(side == 0 ? "Wire (left)" : "Wire (right)", suspension);
+                    Vector3 edge = at + across * (side == 0 ? -MirrorRadius : MirrorRadius);
+                    w.SetPosition(0, edge + Vector3.up * WireLength); w.SetPosition(1, edge);
+                    if (wires != null) wires[side] = w;
+                }
+                return mass;
+            }
+
+            var laser = Group("Laser", b);
+            Part("Body", laser, PrimitiveType.Cube, new Vector3(-3.2f, 0f, 0f), new Vector3(1.4f, 0.5f, 0.5f), metal);
+            var feed = Beam("Beam", laser, 0.07f); feed.SetPosition(0, new Vector3(-2.5f, 0f, 0f)); feed.SetPosition(1, Vector3.zero);
             feed.startColor = feed.endColor = new Color(1f, 0.2f, 0.15f, 0.9f);
-            beamX = Beam("Arm X beam", 0.1f); beamY = Beam("Arm Y beam", 0.1f); beamOut = Beam("To the photodetector", 0.07f);
+
+            Part("Beam splitter", b, PrimitiveType.Cube, Vector3.zero, new Vector3(0.9f, 0.6f, 0.05f), glass, Quaternion.Euler(0f, 45f, 0f));
+
+            var armX = Group("Arm X", b);
+            Hung("Inner mass X", armX, new Vector3(1.4f, 0f, 0f), Vector3.forward, alongX, null);
+            etmX = Hung("Test mass X", armX, new Vector3(Arm, 0f, 0f), Vector3.forward, alongX, wiresX);
+            beamX = Beam("Beam", armX, 0.1f);
+            var armY = Group("Arm Y", b);
+            Hung("Inner mass Y", armY, new Vector3(0f, 0f, 1.4f), Vector3.right, alongZ, null);
+            etmY = Hung("Test mass Y", armY, new Vector3(0f, 0f, Arm), Vector3.right, alongZ, wiresY);
+            beamY = Beam("Beam", armY, 0.1f);
             beamX.startColor = beamX.endColor = beamY.startColor = beamY.endColor = new Color(1f, 0.25f, 0.18f, 0.95f);
+
+            var detectorGroup = Group("Photodetector", b);
+            Part("Body", detectorGroup, PrimitiveType.Cube, new Vector3(0f, 0f, -3f), new Vector3(0.6f, 0.6f, 0.4f), metal);
+            beamOut = Beam("Beam in", detectorGroup, 0.07f);
             beamOut.SetPosition(0, Vector3.zero); beamOut.SetPosition(1, new Vector3(0f, 0f, -2.8f));
+            fringeMaterial = Mat(fringe, "GWOSC/Fringe");
+            // What the photodetector sees, on a small screen beside it, turned to the camera each frame.
+            darkPort = Part("What it sees", detectorGroup, PrimitiveType.Quad, DarkPortAt, Vector3.one * 1.3f, fringeMaterial);
         }
 
         // ---- The plots ------------------------------------------------------------------------------------------------
@@ -995,13 +1021,16 @@ namespace Gwosc
             if (Rows.Count == 0 || Rows[0].signal == null) return;
             var row = Rows[0];
             double span = row.xMax - row.xMin;
-            float low = Mathf.Max(16f, (float)(2.0 * SpectrogramQ / (2.0 * System.Math.PI * span)));
+            // (Where a window of q cycles still fits in the strip: 16 Hz at the least.)
+            double LowFor(double q) => System.Math.Max(16.0, 2.0 * q / (2.0 * System.Math.PI * span));
             float high = preset.neutron ? 2048f : 1024f;
             if (stage != MergerStage.Source && stage != MergerStage.Tones && HasData)
             {
                 var c = row.curves[0];
                 high = Mathf.Min(high, 0.45f * (c.x.Length - 1) / Mathf.Max(1e-6f, c.x[c.x.Length - 1] - c.x[0]));
             }
+            SpectrogramQ = (float)QTransform.BestQ(row.signal, row.xMin, row.xMax, high, LowFor);
+            float low = (float)LowFor(SpectrogramQ);
             if (high <= low * 2f) return;
             SpectrogramLow = low; SpectrogramHigh = high;
             Spectrogram = QTransform.Picture(QTransform.Amplitude(row.signal, row.xMin, row.xMax, 320, low, high, 80, SpectrogramQ));
@@ -1447,8 +1476,8 @@ namespace Gwosc
             Labels.Add((b.TransformPoint(new Vector3(Arm + shift, 1.1f, 0f)), "Test mass", Color.white));
             Labels.Add((b.TransformPoint(new Vector3(0f, 1.1f, Arm - shift)), "Test mass", Color.white));
             Labels.Add((b.TransformPoint(new Vector3(0f, -0.55f, -3f)), "Photodetector", Color.white));
-            // (How much of the light can reach it: none while the arms are equal.)
-            Labels.Add((b.TransformPoint(DarkPortAt + Vector3.up * 0.85f), lightOut < 0.005f ? "Light at the photodetector: dark" : $"Light at the photodetector: {lightOut * 100f:0}%", new Color(1f, 0.55f, 0.45f)));
+            // (How much of the light reaches the middle of the spot: none while the arms are equal; the rings round it move as that changes.)
+            Labels.Add((b.TransformPoint(DarkPortAt + Vector3.up * 0.85f), lightOut < 0.005f ? "Light at the photodetector: dark in the middle" : $"Light at the photodetector: {lightOut * 100f:0}% in the middle", new Color(1f, 0.55f, 0.45f)));
             // Which observatory this is and where: the Earth view shows them all, this one is inside one of them.
             string place = $"{Mathf.Abs(here.Latitude):0.00} {(here.Latitude >= 0f ? "N" : "S")}, {Mathf.Abs(here.Longitude):0.00} {(here.Longitude >= 0f ? "E" : "W")}";
             Labels.Add((b.TransformPoint(new Vector3(-2.6f, -1.4f, -2.6f)), $"{here.Name} ({here.Code})  {place}" + (DirectionAssumed ? "" : $"  arrival: {(late - first) * 1000.0:0.0} ms after the first detector"), ColourOf(here)));

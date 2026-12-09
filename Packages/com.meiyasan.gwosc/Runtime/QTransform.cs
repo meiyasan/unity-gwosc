@@ -53,6 +53,42 @@ namespace Gwosc
             return result;
         }
 
+        /// <summary>The Qs tried by <see cref="BestQ"/>: 4 to 64, each the last times the square root of 2.</summary>
+        public static readonly double[] Qs = { 4.0, 5.66, 8.0, 11.3, 16.0, 22.6, 32.0, 45.3, 64.0 };
+
+        /// <summary>
+        /// The Q that shows the signal best, chosen as gwpy's q_transform and the Omega scans choose it: the
+        /// transform is made at each Q of <see cref="Qs"/> (each from its own lowest frequency,
+        /// <paramref name="lowFor"/>, where a window of that many cycles still fits) and the Q kept is the one whose
+        /// loudest tile has the most energy, the tiles' windows being of unit energy: that window matches the
+        /// signal best, as a matched filter does. (White noise has the same energy in a tile whatever its Q, so
+        /// recorded data are judged alike.) Short windows suit a fast chirp near its merger, long ones a slow one or
+        /// a ringing tone. Coarse grids for the choice; the picture is then made at the Q chosen.
+        /// (Not over the median of each frequency, as gwpy on long stretches of whitened noise: over a strip a
+        /// few windows long, a long burst raised its own median and a Q of 45 was read as 11.)
+        /// </summary>
+        public static double BestQ(Func<double, double> signal, double from, double to, double high, Func<double, double> lowFor)
+        {
+            const int times = 96, frequencies = 36;
+            double best = Qs[2], most = -1.0;
+            foreach (double q in Qs)
+            {
+                double low = lowFor(q);
+                if (high <= low * 2.0) continue;
+                var a = Amplitude(signal, from, to, times, low, high, frequencies, q);
+                // (A tile's energy with its window of unit energy: the amplitude read here, squared, times the
+                // window's length, q / f. The amplitude alone would always favour the shortest window.)
+                double loudest = 0.0;
+                for (int fi = 0; fi < frequencies; fi++)
+                {
+                    double length = q / Frequency(fi, frequencies, low, high);
+                    for (int ti = 0; ti < times; ti++) loudest = Math.Max(loudest, (double)a[ti, fi] * a[ti, fi] * length);
+                }
+                if (loudest > most) { most = loudest; best = q; }
+            }
+            return best;
+        }
+
         /// <summary>The frequency of row <paramref name="i"/> of <paramref name="count"/>, log spaced from <paramref name="low"/> to <paramref name="high"/>.</summary>
         public static double Frequency(int i, int count, double low, double high) => low * Math.Pow(high / low, i / (count - 1.0));
 
