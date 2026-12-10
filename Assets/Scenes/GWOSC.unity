@@ -379,8 +379,8 @@ MonoBehaviour:
   useFetched: 0
   sheetColour: {r: 0.2, g: 0.8, b: 0.95, a: 1}
   soundAsItPlays: 1
-  pitch: 1
-  volume: 0.3
+  pitch: 0
+  volume: 1
   rippleLength: 7
   pace: 0.5
   warp:

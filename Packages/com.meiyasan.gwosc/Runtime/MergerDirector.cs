@@ -92,8 +92,8 @@ namespace Gwosc
         [Tooltip("The colour of the sheet of space in the Merger and Tones views: its crests are lighter, its troughs darker.")] public Color sheetColour = new(0.2f, 0.8f, 0.95f);
         [Header("Sound")]
         [Tooltip("A tone follows the picture: the wave's own frequency where the clock is, louder as the wave grows.")] public bool soundAsItPlays = true;
-        [Tooltip("The sound's frequency is the wave's times this (1: as it is; heavy black holes are near the bottom of hearing).")] [Range(1, 4)] public int pitch = 1;
-        [Range(0f, 1f)] public float volume = 0.3f;
+        [Tooltip("The sound's frequency is the wave's times this, so the chirp keeps its shape. 0: chosen for the event, the octaves up that bring its peak between 350 and 700 Hz, where laptop speakers and the ear hear it (GW150914 x 4, GW190521 x 16, two neutron stars x 1). 1: as it is (heavy black holes are then near the bottom of hearing, and laptop speakers hardly play them).")] [Range(0, 16)] public int pitch = 0;
+        [Tooltip("How loud the sound is: 1, the loudest event at MergerTone.Loudest of full scale and the others a little less by their signal to noise; less, quieter. The two Hear buttons follow it too.")] [Range(0f, 1f)] public float volume = 1f;
         [Tooltip("The first ripple's length on the sheet, in its units: the wave is drawn slower than light so that several fit.")] [Range(3f, 14f)] public float rippleLength = 7f;
         [Tooltip("The whole story faster or slower: the clock's speed times this (0.5: half as fast as each view's own curve).")] [Range(0.05f, 4f)] public float pace = 0.5f;
         [Tooltip("The clock: its speed against the event's time. Made again for each view unless Own curve is on.")] public SimTimeWarp warp = new();
@@ -1039,54 +1039,95 @@ namespace Gwosc
         /// <summary>A tone of the last view shown or hidden.</summary>
         public void Tone(int i, bool on) { tones[i] = on; if (stage == MergerStage.Tones) MakeRows(); }
 
+        /// <summary>The pitch the sound is heard at: <see cref="pitch"/>, or the event's own (<see cref="AutoPitch"/>)
+        /// when it is 0.</summary>
+        public int HeardPitch => pitch > 0 ? pitch : Binary == null ? 1 : AutoPitch(Binary.PeakFrequency);
+
+        /// <summary>The octaves up (1 to 16 times) that bring a wave's peak between half <see cref="MergerTone.SoftAbove"/>
+        /// and it, where laptop speakers and the ear hear a pure tone: 1 when it is already over half.</summary>
+        public static int AutoPitch(double peakHertz)
+        {
+            int k = 1;
+            while (k < 16 && peakHertz * k * 2.0 <= MergerTone.SoftAbove) k *= 2;
+            return k;
+        }
+
+        /// <summary>How the loudness follows the strain: its share of the peak's to this power. (Followed as it is, the
+        /// start of a view was 10 dB under the peak, on the lowest notes, where the ear and the speakers hear least.)</summary>
+        public const float Follows = 0.5f;
+
+        /// <summary>The sound's loudness at a time, against its peak's (0 to 1): the strain's share, to <see cref="Follows"/>.</summary>
+        public float Envelope(double t) => Mathf.Pow(Mathf.Clamp01((float)(Binary.Amplitude(t) / Binary.PeakAmplitude)), Follows);
+
+        /// <summary>The tone asked for at a time: its frequency (times <see cref="HeardPitch"/>) and its loudness, a
+        /// share of <see cref="MergerTone.Loudest"/> (the volume, the event's signal to noise, the wave's size there).</summary>
+        public (float hertz, float loudness) SoundAt(double t) => (HeardPitch * (float)Binary.Frequency(t), volume * SnrLoudness * Envelope(t));
+
         /// <summary>
         /// The whole wave as sound, at its real length: from 25 Hz (six seconds before the peak at most) to the end of
-        /// the ringing, its frequency times <see cref="pitch"/>. Samples of -1 to 1 at so many a second.
+        /// the ringing, its frequency times <see cref="HeardPitch"/>. Samples of -1 to 1 at so many a second.
         /// </summary>
         public float[] Sound(int rate)
         {
             double from = -System.Math.Max(0.05, System.Math.Min(Binary.TimeBefore(25.0), 6.0)), to = 12.0 * Binary.RingTime;
-            int n = (int)((to - from) * rate), fade = rate / 20;
+            int n = (int)((to - from) * rate), fade = rate / 20, times = HeardPitch;
             var data = new float[n + rate / 10];
             // (Its phase summed from the pitch it is heard at, which a high wave is not at: see MergerTone.Heard.)
-            double phase = pitch * Binary.Phase(from);
+            double phase = times * Binary.Phase(from);
             for (int i = 0; i < n; i++)
             {
                 double t = from + i / (double)rate;
-                float heard = MergerTone.Heard(pitch * (float)Binary.Frequency(t));
-                float s = 0.9f * (float)(Binary.Amplitude(t) / Binary.PeakAmplitude * System.Math.Cos(phase)) * (heard > MergerTone.SoftAbove ? MergerTone.SoftAbove / heard : 1f);
+                float heard = MergerTone.Heard(times * (float)Binary.Frequency(t));
+                float s = 0.9f * Envelope(t) * (float)System.Math.Cos(phase) * (heard > MergerTone.SoftAbove ? MergerTone.SoftAbove / heard : 1f);
                 phase += 2.0 * System.Math.PI * heard / rate;
                 data[i] = i < fade ? s * i / fade : s;   // (eased in: no click at the start)
             }
             return data;
         }
 
-        /// <summary>The loudest a sound played whole is ever made, of full scale.</summary>
-        public const float LoudestClip = 0.25f;
+        /// <summary>The loudest a sound played whole is ever made, of full scale (at volume 1, for the loudest event):
+        /// more than the tone's, as its loudest moment lasts a few milliseconds.</summary>
+        public const float LoudestClip = 0.4f;
         /// <summary>The signal to noise of the loudest event heard so far (GW250114, 78.6 in 2025): heard at the volume
-        /// asked. Others are as much quieter as their signal to noise is less, never under <see cref="QuietestShare"/>.</summary>
-        public const float LoudestSnr = 80f, QuietestShare = 0.15f;
-        /// <summary>This event's share of the volume, by its signal to noise (a third when it is not known).</summary>
-        public float SnrLoudness => preset.snr > 0.0 ? Mathf.Clamp((float)preset.snr / LoudestSnr, QuietestShare, 1f) : 0.33f;
+        /// asked. Others are quieter by their signal to noise over it to <see cref="SnrPower"/> (6 dB from 8, the
+        /// threshold of a detection, to 80), never under <see cref="QuietestShare"/>. (In proportion, as it was, GW150914
+        /// played at 0.3 of the volume and most events at 0.15 to 0.2.)</summary>
+        public const float LoudestSnr = 80f, QuietestShare = 0.5f, SnrPower = 0.3f;
+        /// <summary>This event's share of the volume, by its signal to noise (that of 12 when it is not known).</summary>
+        public float SnrLoudness => Mathf.Clamp(Mathf.Pow((float)(preset.snr > 0.0 ? preset.snr : 12.0) / LoudestSnr, SnrPower), QuietestShare, 1f);
 
-        void PlayOnce(string name, float[] data, int rate)
+        /// <summary>The volume a sound played whole is given: its loudest sample at the volume times a share (the
+        /// event's, by its signal to noise) of <see cref="LoudestClip"/>.</summary>
+        public float ClipGain(float[] data, float share)
+        {
+            float peak = 1e-6f; foreach (float x in data) peak = Mathf.Max(peak, Mathf.Abs(x));
+            // (Each held to 0..1 too: a volume set over 1 from a script would carry a clip past LoudestClip.)
+            return Mathf.Clamp01(Mathf.Clamp01(volume) * Mathf.Clamp01(share) * LoudestClip / peak);
+        }
+
+        void PlayOnce(string name, float[] data, int rate, float share)
         {
             if (!Application.isPlaying || data.Length == 0) return;
-            if (speaker == null) speaker = gameObject.AddComponent<AudioSource>();
-            var clip = AudioClip.Create(name, data.Length, 1, rate, false);
-            clip.SetData(data, 0);
-            // (Its loudest sample comes out at the volume asked, and never over a quarter of full scale: it was 0.9
-            // times 2.5 times the volume, two thirds of full scale at the scene's own setting.)
-            float peak = 1e-6f; foreach (float x in data) peak = Mathf.Max(peak, Mathf.Abs(x));
-            speaker.Stop(); speaker.clip = clip; speaker.volume = Mathf.Clamp01(Mathf.Min(volume, LoudestClip) * SnrLoudness / peak); speaker.Play();
+            if (speaker == null) { speaker = gameObject.AddComponent<AudioSource>(); speaker.spatialBlend = 0f; speaker.playOnAwake = false; }
+            // (Made in two channels alike: a mono sound in the middle may be spread at 0.7 to each side.)
+            var both = new float[2 * data.Length];
+            for (int i = 0; i < data.Length; i++) both[2 * i] = both[2 * i + 1] = data[i];
+            var clip = AudioClip.Create(name, data.Length, 2, rate, false);
+            clip.SetData(both, 0);
+            // (Its loudest sample comes out at the volume asked, of LoudestClip. It was held under a quarter of full scale
+            // whatever the volume, and the signal to noise in proportion: GW150914 peaked at -22 dB.)
+            var was = speaker.clip;
+            speaker.Stop(); speaker.clip = clip; speaker.volume = ClipGain(data, share); speaker.Play();
+            if (was != null && was != clip) Destroy(was);
             // (The tone that follows the picture keeps quiet meanwhile.)
             hushUntil = Time.unscaledTime + data.Length / (float)rate;
         }
 
-        /// <summary>The whole wave played once, at its real speed (the model, at the pitch chosen).</summary>
-        public void Hear() => PlayOnce(preset.name, Sound(44100), 44100);
+        /// <summary>The whole wave played once, at its real speed (the model, at the pitch it is heard at).</summary>
+        public void Hear() => PlayOnce(preset.name, Sound(44100), 44100, SnrLoudness);
 
-        /// <summary>The recorded strain played once, as it was: GW150914 at Hanford, a fifth of a second.</summary>
+        /// <summary>The recorded strain played once, as it was: GW150914 at Hanford, a fifth of a second, at its own
+        /// pitch. (At the volume, with no share by the signal to noise: the recording's noise already tells it.)</summary>
         public void HearData()
         {
             if (!HasData) return;
@@ -1095,7 +1136,7 @@ namespace Gwosc
             float most = 1e-9f; foreach (float v in y) most = Mathf.Max(most, Mathf.Abs(v));
             var data = new float[y.Length];
             for (int i = 0; i < y.Length; i++) data[i] = 0.9f * y[i] / most;
-            PlayOnce(preset.name + " recorded", data, Mathf.RoundToInt((y.Length - 1) / (x[x.Length - 1] - x[0])));
+            PlayOnce(preset.name + " recorded", data, Mathf.RoundToInt((y.Length - 1) / (x[x.Length - 1] - x[0])), 1f);
         }
 
         // The tone that follows the picture: the wave's frequency and size where the clock is (at the observatory
@@ -1113,8 +1154,9 @@ namespace Gwosc
             if (stage == MergerStage.Detector) at -= Arrival[detector];
             else if (stage == MergerStage.Earth) { double first = Arrival[0]; foreach (double a in Arrival) first = System.Math.Min(first, a); at -= first; }
             bool on = soundAsItPlays && playing && !Finished && Intro <= 0f && Time.unscaledTime >= hushUntil;
-            tone.Frequency = pitch * (float)Binary.Frequency(at);
-            tone.Loudness = on ? volume * SnrLoudness * (float)(Binary.Amplitude(at) / Binary.PeakAmplitude) : 0f;
+            var (hertz, loudness) = SoundAt(at);
+            tone.Frequency = hertz;
+            tone.Loudness = on ? loudness : 0f;
         }
 
         /// <summary>The tone that follows the picture (null before the first frame of Play).</summary>

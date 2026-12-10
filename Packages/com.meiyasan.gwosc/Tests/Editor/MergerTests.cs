@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -214,6 +215,7 @@ namespace Gwosc.Tests
             {
                 var d = go.AddComponent<MergerDirector>();
                 d.Set(MergerEvent.GW150914, MergerStage.Source);
+                d.pitch = 1;   // (as it is: the default, 0, has it heard two octaves up)
                 const int rate = 44100;
                 var sound = d.Sound(rate);
                 Assert.That(sound.Length / (float)rate, Is.InRange(0.2f, 1.5f), "GW150914 from 25 Hz: a fraction of a second");
@@ -233,9 +235,16 @@ namespace Gwosc.Tests
                 tone.Fill(block, 2, 48000);
                 Assert.AreEqual(880, Crossings(block, 0, block.Length, 2), 3);
                 Assert.AreEqual(block[1000], block[1001], "both channels alike");
-                // Never loud enough to hurt: whatever is asked, no sample over the limit, and less as the pitch climbs.
+                // The loudness a share of the limit: half asked, half of it.
                 float loudest = 0f; foreach (float x in block) loudest = Mathf.Max(loudest, Mathf.Abs(x));
-                Assert.LessOrEqual(loudest, MergerTone.Loudest + 1e-4f, "0.5 was asked for");
+                Assert.AreEqual(0.5f * MergerTone.Loudest, loudest, 0.01f, "0.5 was asked for");
+                // Never loud enough to hurt: whatever is asked, no sample over the limit, and less as the pitch climbs.
+                Assert.LessOrEqual(MergerTone.Loudest, 0.35f, "a pure tone near full scale hurts");
+                tone.Loudness = 5f;
+                var full = new float[2 * 48000]; tone.Fill(full, 2, 48000);
+                loudest = 0f; for (int i = full.Length / 2; i < full.Length; i++) loudest = Mathf.Max(loudest, Mathf.Abs(full[i]));
+                Assert.LessOrEqual(loudest, MergerTone.Loudest + 1e-4f, "5 was asked for");
+                Assert.GreaterOrEqual(loudest, 0.98f * MergerTone.Loudest, "the whole volume reaches the limit");
                 tone.Frequency = 9000f; tone.Loudness = 5f;
                 var shrill = new float[2 * 48000]; tone.Fill(shrill, 2, 48000);
                 loudest = 0f; for (int i = shrill.Length / 2; i < shrill.Length; i++) loudest = Mathf.Max(loudest, Mathf.Abs(shrill[i]));
@@ -243,6 +252,112 @@ namespace Gwosc.Tests
                 Assert.AreEqual(2 * (int)MergerTone.Highest / 2, Crossings(shrill, shrill.Length / 2, shrill.Length, 2), 60, "no higher than the highest");
                 tone.Loudness = 0f; var quiet = new float[2 * 48000]; tone.Fill(quiet, 2, 48000);
                 Assert.Less(Mathf.Abs(quiet[quiet.Length - 2]), 1e-4f);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void EachEventIsHeardWhereSpeakersPlayIt()
+        {
+            // Whole octaves up, so that the peak is between 350 and 700 Hz; none for a wave already there or over it.
+            Assert.AreEqual(4, MergerDirector.AutoPitch(150.6));
+            Assert.AreEqual(16, MergerDirector.AutoPitch(42.8));
+            Assert.AreEqual(1, MergerDirector.AutoPitch(1637.5));
+            Assert.AreEqual(1, MergerDirector.AutoPitch(430.0));
+            Assert.AreEqual(16, MergerDirector.AutoPitch(5.0), "never more than 16 times");
+            var go = new GameObject("Merger test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                Assert.AreEqual(0, d.pitch, "chosen for the event unless asked");
+                for (int i = 0; i < d.EventCount; i++)
+                {
+                    d.PickAt(i);
+                    double peak = d.Binary.PeakFrequency, heard = d.HeardPitch * peak;
+                    Assert.IsTrue(peak >= 350.0 || (heard >= 350.0 && heard <= 700.0), $"{d.EventName}: {peak:0} Hz heard at {heard:0} Hz");
+                    Assert.AreEqual(d.HeardPitch * (float)d.Binary.Frequency(-0.01), d.SoundAt(-0.01).hertz, 1e-3f, d.EventName);
+                }
+                d.pitch = 1; d.PickAt(0);
+                Assert.AreEqual(1, d.HeardPitch, "as it is when asked");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void TheDefaultSoundIsClearlyAudible()
+        {
+            var go = new GameObject("Merger test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                d.Set(MergerEvent.GW150914, MergerStage.Source);
+                // From the start of the view: above 100 Hz (it was 29 Hz, under what laptop speakers play) and at least
+                // a tenth of full scale (it was 0.03).
+                var (hertz, loudness) = d.SoundAt(d.From);
+                float heard = MergerTone.Heard(hertz);
+                Assert.GreaterOrEqual(heard, 100f, $"the start of the view, {d.From:0.000} s");
+                Assert.GreaterOrEqual(MergerTone.Safe(loudness, heard), 0.1f, $"the start of the view, {d.From:0.000} s at {heard:0} Hz");
+                (hertz, loudness) = d.SoundAt(0.0);
+                float atPeak = MergerTone.Safe(loudness, MergerTone.Heard(hertz));
+                Assert.That(atPeak, Is.InRange(0.18f, MergerTone.Loudest), "the peak");
+                // Every event's peak at least 0.09 of full scale (it was 0.03 for the quietest).
+                for (int i = 0; i < d.EventCount; i++)
+                {
+                    d.PickAt(i);
+                    (hertz, loudness) = d.SoundAt(0.0);
+                    Assert.GreaterOrEqual(MergerTone.Safe(loudness, MergerTone.Heard(hertz)), 0.09f, d.EventName);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void LouderSignalsSoundLouderWithoutBuryingTheRest()
+        {
+            var go = new GameObject("Merger test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                var heard = new List<(double snr, float share, string name)>();
+                for (int i = 0; i < d.EventCount; i++) { d.PickAt(i); heard.Add((d.Snr, d.SnrLoudness, d.EventName)); }
+                heard.Sort((a, b) => a.snr.CompareTo(b.snr));
+                for (int i = 1; i < heard.Count; i++)
+                    Assert.GreaterOrEqual(heard[i].share, heard[i - 1].share, $"{heard[i].name} after {heard[i - 1].name}");
+                float least = heard[0].share, most = heard[heard.Count - 1].share;
+                Assert.GreaterOrEqual(least, MergerDirector.QuietestShare);
+                Assert.LessOrEqual(most / least, 2f, "6 dB from the faintest to the loudest, no more");
+                Assert.GreaterOrEqual(heard.Find(h => h.name.StartsWith("GW250114")).share, 0.99f, "the loudest event at the volume asked");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void TheVolumeIsHeardAllTheWay()
+        {
+            var go = new GameObject("Merger test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                d.Set(MergerEvent.GW150914, MergerStage.Source);
+                Assert.AreEqual(1f, d.volume, "the whole volume unless asked");
+                float all = d.SoundAt(0.0).loudness;
+                d.volume = 0.5f;
+                Assert.AreEqual(0.5f * all, d.SoundAt(0.0).loudness, 1e-5f, "the tone");
+                // The wave played whole: its loudest sample at the volume times the share of LoudestClip, all the way
+                // up (it was held at a quarter whatever the volume).
+                var sound = d.Sound(44100);
+                float peak = 0f; foreach (float x in sound) peak = Mathf.Max(peak, Mathf.Abs(x));
+                float share = d.SnrLoudness;
+                d.volume = 0.3f; float low = d.ClipGain(sound, share);
+                d.volume = 1f; float high = d.ClipGain(sound, share);
+                Assert.AreEqual(0.3f, low / high, 1e-4f, "the clip");
+                Assert.AreEqual(share * MergerDirector.LoudestClip, peak * high, 1e-4f);
+                // The recording: at the volume, with no share by the signal to noise.
+                Assert.AreEqual(MergerDirector.LoudestClip, peak * d.ClipGain(sound, 1f), 1e-4f);
+                // A volume set over 1 (from a script, not the slider) is still held at the limit.
+                d.volume = 5f;
+                Assert.LessOrEqual(peak * d.ClipGain(sound, 1f), MergerDirector.LoudestClip + 1e-4f);
+                Assert.LessOrEqual(MergerTone.Safe(d.SoundAt(0.0).loudness, 600f), MergerTone.Loudest + 1e-6f);
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
         }

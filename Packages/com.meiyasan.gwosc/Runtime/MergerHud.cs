@@ -261,9 +261,25 @@ namespace Gwosc
             live.AddToClassList("toggle");
             live.RegisterValueChangedCallback(e => director.soundAsItPlays = e.newValue);
             panel.Add(live);
-            var pitches = El("preset-row", "seg");
-            foreach (int p in new[] { 1, 2, 4 }) { int k = p; pitches.Add(Btn(p == 1 ? "Real pitch" : $"x {p}", director.pitch == p, () => director.pitch = k)); }
+            // The pitch: for the ear (the octaves up that this event needs, 1 for two neutron stars), as it is, or doubled.
+            var pitches = El("preset-row", "seg"); pitches.style.flexWrap = Wrap.Wrap;
+            int forEar = MergerDirector.AutoPitch(director.Binary?.PeakFrequency ?? MergerTone.SoftAbove);
+            foreach (int p in new[] { 0, 1, 2, 4 })
+            {
+                int k = p;
+                string name = p == 0 ? (forEar > 1 ? $"For the ear (x {forEar})" : "For the ear") : p == 1 ? "Real pitch" : $"x {p}";
+                pitches.Add(Btn(name, director.pitch == p, () => director.pitch = k));
+            }
             panel.Add(pitches);
+            // The volume, 0 to 100 %: of the loudest the sound is ever made (the loudest event there).
+            var volumeRow = El("slider-row");
+            volumeRow.Add(Lbl("Volume", "slider-name"));
+            var volume = new Slider(0f, 1f) { value = Mathf.Clamp01(director.volume) };
+            volume.AddToClassList("slider");
+            var volumeValue = Lbl($"{Mathf.Clamp01(director.volume) * 100f:0} %", "slider-value");
+            volume.RegisterValueChangedCallback(e => { director.volume = e.newValue; volumeValue.text = $"{e.newValue * 100f:0} %"; });
+            volumeRow.Add(volume); volumeRow.Add(volumeValue);
+            panel.Add(volumeRow);
             // (The sheet's colour is set in the Inspector, on the director: not a thing to choose while watching.)
             panel.Add(Lbl("TIME", "section"));
             speed = Lbl("", "readout"); panel.Add(speed);

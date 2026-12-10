@@ -4,21 +4,23 @@ using UnityEngine;
 namespace Gwosc
 {
     /// <summary>
-    /// A tone made as it is heard: a sine at <see cref="Frequency"/> hertz, as loud as <see cref="Loudness"/> (0 to
-    /// 1), both followed smoothly so that a change makes no click. The merger's director sets them every frame from
-    /// the wave where its clock is, so the chirp is heard rising while the picture runs in slow motion.
+    /// A tone made as it is heard: a sine at <see cref="Frequency"/> hertz, as loud as <see cref="Loudness"/> says,
+    /// both followed smoothly so that a change makes no click. The merger's director sets them every frame from the
+    /// wave where its clock is, so the chirp is heard rising while the picture runs in slow motion.
     /// </summary>
     [RequireComponent(typeof(AudioSource))]
     public class MergerTone : MonoBehaviour
     {
         [NonSerialized] public volatile float Frequency = 100f;
+        /// <summary>0 to 1: a share of <see cref="Loudest"/> (1, the loudest the tone is ever made).</summary>
         [NonSerialized] public volatile float Loudness;
         /// <summary>How many blocks of sound have been filled (0: the sound is not running).</summary>
         public int Blocks { get; private set; }
 
-        /// <summary>The loudest the tone is ever made, of full scale, whatever is asked: a pure tone at full scale
-        /// hurts, on headphones most of all.</summary>
-        public const float Loudest = 0.2f;
+        /// <summary>The loudest the tone is ever made, of full scale, whatever is asked: -10.5 dB, about music at its
+        /// loudest moments. A pure tone at full scale hurts, on headphones most of all. (It was 0.2, with the volume and
+        /// the signal to noise taken off under it: the default event peaked at -21 dB and started at -30, too faint.)</summary>
+        public const float Loudest = 0.3f;
         /// <summary>Over this many hertz the tone is made quieter as it rises (by the same share), where the ear is
         /// keenest and a pure tone most piercing; and it is never made higher than <see cref="Highest"/>.</summary>
         public const float SoftAbove = 700f, Highest = 1500f;
@@ -27,10 +29,10 @@ namespace Gwosc
         /// its square root (two neutron stars end near 2 kHz, heard at about 1.2 kHz), never over <see cref="Highest"/>.</summary>
         public static float Heard(float hertz) => hertz <= SoftAbove ? hertz : Mathf.Min(Highest, SoftAbove * Mathf.Sqrt(hertz / SoftAbove));
 
-        /// <summary>How loud a tone asked for at a loudness and a pitch is made: never over <see cref="Loudest"/>,
-        /// less as the pitch climbs past <see cref="SoftAbove"/>.</summary>
+        /// <summary>How loud a tone asked for at a loudness (0 to 1) and a pitch is made, of full scale: that share of
+        /// <see cref="Loudest"/>, less as the pitch climbs past <see cref="SoftAbove"/>.</summary>
         public static float Safe(float loudness, float hertz) =>
-            Mathf.Clamp(loudness, 0f, Loudest) * (hertz > SoftAbove ? SoftAbove / hertz : 1f);
+            Mathf.Clamp01(loudness) * Loudest * (hertz > SoftAbove ? SoftAbove / hertz : 1f);
 
         double phase;
         float loud, pitch;
@@ -38,10 +40,27 @@ namespace Gwosc
 
         void OnEnable()
         {
+            AudioSettings.OnAudioConfigurationChanged += Changed;
+            Begin();
+        }
+
+        void OnDisable() => AudioSettings.OnAudioConfigurationChanged -= Changed;
+
+        // (Another output - headphones put in, a projector - stops every source and may change the rate: started again.)
+        void Changed(bool deviceWasChanged) { if (this != null && isActiveAndEnabled) Begin(); }
+
+        void Begin()
+        {
             rate = AudioSettings.outputSampleRate;
             // (A source plays something for its filter to be asked: a second of silence, round and round.)
             var source = GetComponent<AudioSource>();
-            source.clip = AudioClip.Create("Silence", rate, 1, rate, false);
+            var old = source.clip;
+            if (old == null || old.name != "Silence" || old.frequency != rate)
+            {
+                source.Stop();
+                source.clip = AudioClip.Create("Silence", rate, 1, rate, false);
+                if (old != null && old.name == "Silence") Destroy(old);
+            }
             source.loop = true; source.spatialBlend = 0f; source.playOnAwake = false;
             source.Play();
         }
@@ -60,7 +79,7 @@ namespace Gwosc
                 phase += 2.0 * Math.PI * pitch / sampleRate;
                 if (phase > 2.0 * Math.PI) phase -= 2.0 * Math.PI;
                 // (Held under the limit sample by sample too: the loudness follows its pitch a moment late.)
-                float s = Mathf.Min(loud, Safe(Loudest, pitch)) * (float)Math.Sin(phase);
+                float s = Mathf.Min(loud, Safe(1f, pitch)) * (float)Math.Sin(phase);
                 for (int c = 0; c < channels; c++) data[i + c] += s;
             }
         }
