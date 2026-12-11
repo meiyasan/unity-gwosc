@@ -364,11 +364,45 @@ namespace Gwosc
             else if (director.stage == MergerStage.Tones)
             {
                 panel.Add(Lbl("TONES", "section"));
-                var row = El("preset-row", "seg"); row.style.flexWrap = Wrap.Wrap;
-                string[] tone = { "Fundamental (2,2,0)", "Overtone (2,2,1)", "Harmonic (4,4,0)" };
-                for (int i = 0; i < 3; i++) { int k = i; row.Add(Btn(tone[i], director.tones[i], () => { director.Tone(k, !director.tones[k]); Build(); })); }
-                panel.Add(row);
-                panel.Add(Lbl("The three numbers are the name of a tone. They are not frequencies. The first two numbers (l, m) give the shape of the tone. The third number (n) is the overtone number. The frequency and the decay time of each tone depend only on the mass and the spin of the black hole.", "note"));
+                // How they are laid out: a row read as a sum, or each over the full wave's sheet.
+                var layout = El("preset-row", "seg");
+                layout.Add(Btn("In a row", !director.tonesOverlaid, () => { director.OverlayTones(false); Build(); }));
+                layout.Add(Btn("Overlaid", director.tonesOverlaid, () => { director.OverlayTones(true); Build(); }));
+                panel.Add(layout);
+                // Each tone of the list: shown or hidden, in its colour, and taken out with the cross.
+                var modes = director.toneModes ?? new List<MergerToneMode>();
+                for (int i = 0; i < modes.Count; i++)
+                {
+                    int k = i; var mode = modes[i];
+                    if (mode == null) continue;
+                    var row = El("preset-row");
+                    var show = Btn(mode.Valid ? $"{mode.Name} {ToneRole(mode)}" : $"{mode.Name}: no fit", mode.shown && mode.Valid, () => { director.Tone(k, !director.toneModes[k].shown); Build(); });
+                    show.style.flexGrow = 1f;
+                    show.style.borderLeftColor = MergerDirector.ToneColour(i); show.style.borderLeftWidth = 4f;
+                    show.SetEnabled(mode.Valid);
+                    row.Add(show);
+                    var drop = Btn("x", false, () => { director.RemoveTone(k); Build(); });
+                    drop.tooltip = $"Take {mode.Name} out of the list";
+                    row.Add(drop);
+                    panel.Add(row);
+                }
+                // Any other tone there is a fit for: chosen, it is added to the list and shown.
+                var others = new List<(int l, int m, int n)>(); var choices = new List<string>();
+                foreach (var t in GwBinary.Tones)
+                {
+                    if (modes.Exists(x => x != null && x.l == t.l && x.m == t.m && x.n == t.n)) continue;
+                    others.Add(t);
+                    if (director.Binary == null) { choices.Add($"({t.l},{t.m},{t.n})"); continue; }
+                    var tone = director.Binary.Tone(t.l, t.m, t.n);
+                    choices.Add($"({t.l},{t.m},{t.n})  {tone.Frequency:0} Hz, {tone.DecayTime * 1000.0:0.0} ms");
+                }
+                var add = new DropdownField(choices, -1);
+                add.AddToClassList("dropdown");
+                add.SetValueWithoutNotify(others.Count > 0 ? $"Add one of {others.Count} tones" : "Every tone is in the list");
+                add.SetEnabled(others.Count > 0);
+                add.RegisterValueChangedCallback(e => { int i = choices.IndexOf(e.newValue); if (i < 0) return; director.AddTone(others[i].l, others[i].m, others[i].n); Build(); });
+                panel.Add(Picker("Add a tone", add));
+                panel.Add(Lbl("The three numbers are the name of a tone. They are not frequencies. The first two numbers (l, m) give the shape of the tone: m is the number of arms of its spiral. The third number (n) is the overtone number: an overtone dies away faster. The frequency and the decay time of each tone depend only on the mass and the spin of the black hole (fits by Berti, Cardoso and Will, 2006, for l from 2 to 4, m from 0 to l and n from 0 to 2). How loud each one starts is chosen to show it.", "note"));
             }
             else panel.Add(Lbl(director.HasData && director.stage != MergerStage.Source
                 ? "The recorded data and the template are from GWOSC (gwosc.org). They are from figure 1 of the GW150914 discovery paper."
@@ -411,11 +445,23 @@ namespace Gwosc
 
         void Say(string text) { status = text; if (fetchNote != null) fetchNote.text = text; }
 
+        // What a tone is to the others: the fundamental (2,2,0), an overtone of its (l, m), or another harmonic.
+        static string ToneRole(MergerToneMode t) => t.n > 0 ? $"overtone {t.n}" : t.l == 2 && t.m == 2 ? "fundamental" : "harmonic";
+
+
+        // (The tones' list and layout, so that a change in the Inspector shows in the panel.)
+        string ToneKey()
+        {
+            if (director.stage != MergerStage.Tones || director.toneModes == null) return "";
+            var key = new System.Text.StringBuilder(director.tonesOverlaid ? "o" : "r");
+            foreach (var t in director.toneModes) if (t != null) key.Append(t.Name).Append(t.shown ? '+' : '-');
+            return key.ToString();
+        }
 
         string Key()
         {
             int buttons = 0; for (int i = 0; i < director.EventCount; i++) if (director.ShownAt(i)) buttons++;
-            return $"{director.EventName}/{director.stage}/{director.detector}/{buttons}/{director.pitch}/{director.sheetColour}/{director.Fetched?.estimate}/{director.evenPace}/{director.From:0.####}/{director.To:0.####}";
+            return $"{director.EventName}/{director.stage}/{director.detector}/{buttons}/{director.pitch}/{director.sheetColour}/{director.Fetched?.estimate}/{director.evenPace}/{director.From:0.####}/{director.To:0.####}/{ToneKey()}";
         }
 
         // The bar over the plots, in icons: pause or play, the view again, round and round, the sound. (The next view

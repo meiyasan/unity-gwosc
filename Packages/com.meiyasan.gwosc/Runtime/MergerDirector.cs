@@ -22,6 +22,25 @@ namespace Gwosc
         public string Label => (string.IsNullOrEmpty(waveform) ? name : waveform) + (string.IsNullOrEmpty(pipeline) ? "" : $" ({pipeline})") + (preferred ? ", preferred" : "");
     }
 
+    /// <summary>
+    /// A tone of the remnant shown in the Tones view: its name (l, m, n), how loud it starts at the wave's peak (of
+    /// the peak's height) and its phase then. Its frequency and decay time come from the remnant's mass and spin
+    /// (<see cref="GwBinary.Tone"/>); how loud each starts is not measured tone by tone, so it is set here to show it.
+    /// There are fits for l from 2 to 4, m from 0 to l, n from 0 to 2: a tone outside them is left out.
+    /// </summary>
+    [System.Serializable]
+    public class MergerToneMode
+    {
+        [Tooltip("l: 2 to 4. With m, the tone's shape round the hole.")] [Range(2, 4)] public int l = 2;
+        [Tooltip("m: 0 to l. The number of arms of its spiral (2: two arms, as the merger's own wave).")] [Range(0, 4)] public int m = 2;
+        [Tooltip("n: 0 the fundamental of its (l, m), 1 and 2 its overtones, which die away faster.")] [Range(0, 2)] public int n;
+        [Tooltip("How loud it starts at the wave's peak, of the peak's height (set to show it).")] public float loudness = 0.3f;
+        [Tooltip("Its phase at the peak, in radians.")] public float phase;
+        [Tooltip("Shown in the Tones view, and added into the full wave.")] public bool shown = true;
+        public string Name => $"({l},{m},{n})";
+        public bool Valid => GwBinary.HasTone(l, m, n);
+    }
+
     /// <summary>An event from GWOSC's catalogue: masses at the source (suns), redshift, distance (Mpc), the observatories with data.</summary>
     [System.Serializable]
     public class MergerCustom
@@ -98,7 +117,8 @@ namespace Gwosc
         [Tooltip("The whole story faster or slower: the clock's speed times this (0.5: half as fast as each view's own curve).")] [Range(0.05f, 4f)] public float pace = 0.5f;
         [Tooltip("The clock: its speed against the event's time. Made again for each view unless Own curve is on.")] public SimTimeWarp warp = new();
         [Tooltip("Keep the curve as edited here instead of the view's own.")] public bool ownCurve;
-        [Tooltip("The remnant's tones shown in the last view: 220 (fundamental), 221 (first overtone), 440.")] public bool[] tones = { true, true, true };
+        [Tooltip("The remnant's tones in the last view: any (l, m, n) with l from 2 to 4, m from 0 to l, n from 0 to 2. The first is the fundamental (2,2,0), what the others' loudness is told against.")] public List<MergerToneMode> toneModes = DefaultTones();
+        [Tooltip("The Tones view compact: each tone's sheet laid over the full wave's, in its colour, rather than a row read as a sum.")] public bool tonesOverlaid;
         [Header("GW150914, from GWOSC: recorded strain and template, Hanford then Livingston")]
         public TextAsset[] recorded = new TextAsset[2];
         public TextAsset[] template = new TextAsset[2];
@@ -224,26 +244,42 @@ namespace Gwosc
 
         // (Each observatory its own colour in every event: Hanford red, Livingston blue, Virgo violet.)
         public static Color ColourOf(GwDetector d) => d.Code == "H1" ? new Color(1f, 0.24f, 0.2f) : d.Code == "L1" ? new Color(0.3f, 0.7f, 1f) : d.Code == "K1" ? new Color(0.45f, 0.9f, 0.5f) : d.Code == "G1" ? new Color(1f, 0.85f, 0.3f) : new Color(0.78f, 0.55f, 1f);
-        /// <summary>The three tones shown (l, m, n), how loud each starts against the wave's peak and its phase then
-        /// (set to show them: the overtone against the fundamental as fits to numerical relativity find it).</summary>
-        static readonly (int l, int m, int n)[] ToneModes = { (2, 2, 0), (2, 2, 1), (4, 4, 0) };
-        static readonly double[] ToneLoud = { 1.5, 0.62, 0.12 }, ToneTurn = { 0.0, System.Math.PI, 0.5 };
+        /// <summary>The tones shown at first: the fundamental, its first overtone and the (4,4,0), how loud each
+        /// starts against the wave's peak and its phase then (set to show them: the overtone against the fundamental
+        /// as fits to numerical relativity find it).</summary>
+        public static List<MergerToneMode> DefaultTones() => new()
+        {
+            new MergerToneMode { l = 2, m = 2, n = 0, loudness = 1.5f },
+            new MergerToneMode { l = 2, m = 2, n = 1, loudness = 0.62f, phase = Mathf.PI },
+            new MergerToneMode { l = 4, m = 4, n = 0, loudness = 0.12f, phase = 0.5f },
+        };
         /// <summary>The Tones view as a sum read across: the full wave's sheet, then each tone's, so far apart (in the
         /// sheet's own units), along the screen's width as the view's yaw has it; the whole row drawn at this scale.</summary>
         public const float ToneSpacing = 46f, ToneYaw = 20f, ToneRowScale = 0.45f;
         static Vector3 RowStep => Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.right * ToneSpacing;
-        readonly Transform[] tonePlanes = new Transform[3];
+        // (A sheet and its material for each tone of the list there is a fit for, in the list's order.)
+        readonly List<Transform> tonePlanes = new();
+        readonly List<MergerToneMode> planeModes = new();
         // (A sheet's edge nearest the camera of the Tones view, from its middle: where its name goes.)
         static Vector3 NearEdge => Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.back * 24f;
-        readonly Material[] toneMats = new Material[3];
-        static readonly Color[] toneColours = { new(1f, 0.62f, 0.25f), new(0.35f, 0.85f, 1f), new(0.8f, 0.55f, 1f) };
+        readonly List<Material> toneMats = new();
+        static readonly Color[] toneColours = { new(1f, 0.62f, 0.25f), new(0.35f, 0.85f, 1f), new(0.8f, 0.55f, 1f), new(0.55f, 0.95f, 0.45f), new(1f, 0.45f, 0.62f), new(1f, 0.9f, 0.35f), new(0.45f, 0.6f, 1f), new(0.6f, 1f, 0.85f) };
+        /// <summary>The colour of tone number i of the list (round a palette of eight).</summary>
+        public static Color ToneColour(int i) => toneColours[((i % toneColours.Length) + toneColours.Length) % toneColours.Length];
+        /// <summary>The tones of the list there is a fit for (the others are left out), in its order.</summary>
+        public List<MergerToneMode> ValidTones { get { var v = new List<MergerToneMode>(); if (toneModes != null) foreach (var t in toneModes) if (t != null && t.Valid) v.Add(t); return v; } }
+        // (Which tones are shown: one shown or hidden draws the strip's curves again, not the sheets.)
+        int ShownHash() { int h = 0, bit = 1; if (toneModes != null) foreach (var t in toneModes) { if (t != null && t.shown) h ^= bit; bit = bit * 31 + 7; } return h; }
+        int rowsShownHash;
+        // (What the sheets are made from: a tone added, taken out or changed makes them again; one shown or hidden does not.)
+        int ToneHash() { unchecked { int h = 17; if (toneModes != null) foreach (var t in toneModes) if (t != null) h = h * 31 + (t.l * 100 + t.m * 10 + t.n) * 7919 + t.loudness.GetHashCode() * 13 + t.phase.GetHashCode(); return h; } }
 
         Preset preset;
         readonly List<GwDetector> detectors = new();
-        (MergerEvent, MergerStage, int, int) built = ((MergerEvent)(-1), 0, 0, 0);
+        (MergerEvent, MergerStage, int, int, int) built = ((MergerEvent)(-1), 0, 0, 0, 0);
         int fetchedVersion;
-        (MergerEvent, MergerStage, int, int) Key => (merger, stage, useFetched ? fetchedVersion + 1 : 0, stage == MergerStage.Detector ? detector : 0);
-        void Stale() => built = ((MergerEvent)(-1), 0, 0, 0);
+        (MergerEvent, MergerStage, int, int, int) Key => (merger, stage, useFetched ? fetchedVersion + 1 : 0, stage == MergerStage.Detector ? detector : 0, stage == MergerStage.Tones ? ToneHash() : 0);
+        void Stale() => built = ((MergerEvent)(-1), 0, 0, 0, 0);
         readonly List<Object> made = new();
         GameObject sourceRoot, earthRoot, benchRoot;
         Material sheetMaterial, fringeMaterial;
@@ -577,8 +613,8 @@ namespace Gwosc
                     From = -1.4 * slow; To = 6.0 * ring;
                     float before = (float)(-From) - slow, t1 = before / 3f, t2 = (float)(0.6f * slow + 6.0 * ring) / 14f;
                     curve = SimTimeWarp.Curve(((float)From, t1), (-slow, t1), (-0.6f * slow, t2), ((float)To, t2));
-                    // (The row of four sheets, its middle in the middle of the view.)
-                    ViewTarget = RowStep * (1.5f * ToneRowScale); ViewDistance = 68f; ViewYaw = ToneYaw; ViewPitch = 32f;
+                    // (The row of sheets, its middle in the middle of the view.)
+                    ToneView();
                     break;
             }
             if (!ownCurve) warp.speed = curve;
@@ -670,13 +706,16 @@ namespace Gwosc
             remnant = Part("Remnant", sourceRoot.transform, PrimitiveType.Sphere, Vector3.zero, Vector3.one, remnantMat);
 
             // The Tones view: beside the main sheet (the full wave), a sheet for each tone of the remnant in its colour,
-            // its own ringing alone (the (4,4,0) with four arms), read across as a sum: full = (2,2,0) + (2,2,1) + (4,4,0).
+            // its own ringing alone (the (4,4,0) with four arms), read across as a sum: full = (2,2,0) + (2,2,1) + ...;
+            // or, overlaid, each laid over the full wave's sheet (ShowSource).
             // (Under the main sheet they were hidden by it.)
-            for (int i = 0; i < 3; i++)
+            tonePlanes.Clear(); toneMats.Clear(); planeModes.Clear();
+            var modes = ValidTones;
+            for (int i = 0; i < modes.Count; i++)
             {
-                var (l, m, k) = ToneModes[i];
+                var mode = modes[i]; int l = mode.l, m = mode.m, k = mode.n;
                 var tone = Binary.Tone(l, m, k);
-                var plane = Make($"Tone ({l},{m},{k})", sourceRoot.transform);
+                var plane = Make($"Tone {mode.Name}", sourceRoot.transform);
                 plane.transform.localPosition = RowStep * (i + 1);
                 plane.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var mat = Mat(spacetime, "GWOSC/Spacetime");
@@ -687,8 +726,8 @@ namespace Gwosc
                 for (int j = 0; j < samples; j++)
                 {
                     double t = sourceFrom + (end - sourceFrom) * (j + 0.5) / samples;
-                    // (Each at its own full height, so the faint (4,4,0) is seen too: its share is in its label.)
-                    px[j] = t < 0 ? new Color(0f, 0f, 0f, 1f) : new Color((float)System.Math.Exp(-t / tone.DecayTime), (float)(2.0 * System.Math.PI * tone.Frequency * t + ToneTurn[i]), 0f, 1f);
+                    // (Each at its own full height, so a faint tone is seen too: its share is in its label.)
+                    px[j] = t < 0 ? new Color(0f, 0f, 0f, 1f) : new Color((float)System.Math.Exp(-t / tone.DecayTime), (float)(2.0 * System.Math.PI * tone.Frequency * t + mode.phase), 0f, 1f);
                 }
                 tex.SetPixels(px); tex.Apply(false);
                 mat.SetTexture("_Wave", tex);
@@ -698,15 +737,16 @@ namespace Gwosc
                 mat.SetFloat("_Speed", rippleLength * (float)tone.Frequency); mat.SetFloat("_Half", SheetHalf);
                 mat.SetFloat("_Cell", 1f); mat.SetFloat("_Ripple", 1.4f); mat.SetFloat("_M", m); mat.SetFloat("_Near", 1.5f);
                 mat.SetVector("_BodyA", new Vector4(0f, 0f, 0f, 1f)); mat.SetVector("_BodyB", new Vector4(0f, 0f, 0f, 1f));
-                Color c = toneColours[i];
+                Color c = ToneColour(toneModes.IndexOf(mode));
                 mat.SetColor("_Color", new Color(c.r * 0.3f, c.g * 0.3f, c.b * 0.3f, 0.7f));
                 mat.SetColor("_Line", Color.Lerp(c, Color.white, 0.5f));
                 mat.SetColor("_Crest", Color.Lerp(c, Color.white, 0.25f));
                 mat.SetColor("_Trough", c * 0.25f);
-                tonePlanes[i] = plane.transform; toneMats[i] = mat;
+                tonePlanes.Add(plane.transform); toneMats.Add(mat); planeModes.Add(mode);
                 plane.SetActive(false);
             }
-            sourceRoot.transform.localScale = Vector3.one * (stage == MergerStage.Tones ? ToneRowScale : 1f);
+            sourceRoot.transform.localScale = Vector3.one * (stage == MergerStage.Tones && !tonesOverlaid ? ToneRowScale : 1f);
+            overlaidLaid = tonesOverlaid;
         }
 
         void MakeEarth()
@@ -889,22 +929,21 @@ namespace Gwosc
             }
             else if (stage == MergerStage.Tones)
             {
-                // (How loud each tone starts is not given by the remnant alone: set here to show them, the overtone
-                // against the fundamental as fits to numerical relativity find it.)
-                var list = new[] { Binary.Tone(2, 2, 0), Binary.Tone(2, 2, 1), Binary.Tone(4, 4, 0) };
-                // (The overtone starts against the fundamental, so together they begin at the wave's peak height.)
-                double[] loud = ToneLoud, turn = ToneTurn;
+                // (How loud each tone starts is not given by the remnant alone: set in the list to show them, the
+                // overtone against the fundamental as fits to numerical relativity find it.)
+                rowsShownHash = ShownHash();
+                var modes = ValidTones.FindAll(x => x.shown);
+                var list = modes.ConvertAll(x => Binary.Tone(x.l, x.m, x.n));
                 var row = new PlotRow { name = "Ringdown", title = "Ringdown: white, the full wave (model); colours, each tone of the black hole after the merger.", xMin = (float)From, xMax = (float)To, yMax = 1.6f };
-                System.Func<int, double, double> one = (i, t) => t < 0 ? 0 : loud[i] * System.Math.Exp(-t / list[i].DecayTime) * System.Math.Cos(2.0 * System.Math.PI * list[i].Frequency * t + turn[i]);
-                // (Before the peak the wave is the orbit's; after it, the tones switched on, added.)
-                System.Func<double, double> whole = t => { if (t < 0) return Binary.Strain(t) / peak; double s = 0; for (int i = 0; i < 3; i++) if (tones[i]) s += one(i, t); return s; };
+                System.Func<int, double, double> one = (i, t) => t < 0 ? 0 : modes[i].loudness * System.Math.Exp(-t / list[i].DecayTime) * System.Math.Cos(2.0 * System.Math.PI * list[i].Frequency * t + modes[i].phase);
+                // (Before the peak the wave is the orbit's; after it, the tones shown, added.)
+                System.Func<double, double> whole = t => { if (t < 0) return Binary.Strain(t) / peak; double s = 0; for (int i = 0; i < modes.Count; i++) s += one(i, t); return s; };
                 row.curves.Add(Model("the wave", Color.white, row.xMin, row.xMax, whole, 2.5f));
                 row.merger = 0f; row.signal = whole;
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < modes.Count; i++)
                 {
-                    if (!tones[i]) continue;
                     int k = i;
-                    row.curves.Add(Model($"({list[i].L},{list[i].M},{list[i].N}): {list[i].Frequency:0} Hz, decay time {list[i].DecayTime * 1000.0:0.0} ms", toneColours[i], 0f, row.xMax, t => one(k, t), 1.6f));
+                    row.curves.Add(Model($"{modes[i].Name}: {list[i].Frequency:0} Hz, decay time {list[i].DecayTime * 1000.0:0.0} ms", ToneColour(toneModes.IndexOf(modes[i])), 0f, row.xMax, t => one(k, t), 1.6f));
                 }
                 Rows.Add(row);
             }
@@ -1050,7 +1089,53 @@ namespace Gwosc
         }
 
         /// <summary>A tone of the last view shown or hidden.</summary>
-        public void Tone(int i, bool on) { tones[i] = on; if (stage == MergerStage.Tones) MakeRows(); }
+        public void Tone(int i, bool on)
+        {
+            if (toneModes == null || i < 0 || i >= toneModes.Count) return;
+            toneModes[i].shown = on;
+            if (stage == MergerStage.Tones) { MakeRows(); ToneView(); }
+        }
+
+        /// <summary>A tone added to the list (shown), if there is a fit for it and it is not there yet: the sheets
+        /// are made again. Its loudness, set to show it: a third of the fundamental's, less for each overtone.</summary>
+        public bool AddTone(int l, int m, int n)
+        {
+            if (!GwBinary.HasTone(l, m, n)) return false;
+            toneModes ??= new List<MergerToneMode>();
+            if (toneModes.Exists(x => x != null && x.l == l && x.m == m && x.n == n)) return false;
+            float fundamental = toneModes.Count > 0 && toneModes[0] != null ? toneModes[0].loudness : 1.5f;
+            toneModes.Add(new MergerToneMode { l = l, m = m, n = n, loudness = fundamental / (3f * (n + 1)), phase = n * Mathf.PI });
+            return true;
+        }
+
+        /// <summary>Tone number i taken out of the list: the sheets are made again.</summary>
+        public void RemoveTone(int i) { if (toneModes != null && i >= 0 && i < toneModes.Count) toneModes.RemoveAt(i); }
+
+        /// <summary>The Tones view as a row read as a sum (false) or each tone laid over the full wave (true).</summary>
+        public void OverlayTones(bool on) { tonesOverlaid = on; LayTones(); }
+
+        // The sheets laid out as Tones Overlaid says, and the view on them; done again when it changes, however it
+        // is set (the panel, the Inspector, a tour step and the tour putting it back).
+        bool overlaidLaid;
+        void LayTones()
+        {
+            overlaidLaid = tonesOverlaid;
+            if (stage != MergerStage.Tones) return;
+            if (sourceRoot != null) sourceRoot.transform.localScale = Vector3.one * (tonesOverlaid ? 1f : ToneRowScale);
+            ToneView();
+        }
+
+        // Where the Tones view looks: along the row of the sheets shown, its middle in the middle of the view, from
+        // far enough for all of them; overlaid, at the one sheet, as near as the merger's own view.
+        void ToneView()
+        {
+            int shown = 0;
+            foreach (var t in ValidTones) if (t.shown) shown++;
+            ViewYaw = ToneYaw; ViewPitch = 32f;
+            if (tonesOverlaid) { ViewTarget = Vector3.zero; ViewDistance = SourceViewDistance * 1.25f; return; }
+            ViewTarget = RowStep * (0.5f * shown * ToneRowScale);
+            ViewDistance = 68f * Mathf.Max(1f, (shown + 1) / 4f);
+        }
 
         /// <summary>The pitch the sound is heard at: <see cref="pitch"/>, or the event's own (<see cref="AutoPitch"/>)
         /// when it is 0.</summary>
@@ -1179,6 +1264,7 @@ namespace Gwosc
         void Update()
         {
             Rebuild();
+            if (stage == MergerStage.Tones && Binary != null && ShownHash() != rowsShownHash) { MakeRows(); ToneView(); }
             if (Application.isPlaying && playing)
             {
                 if (Intro > 0f) Intro -= Time.unscaledDeltaTime;
@@ -1258,20 +1344,38 @@ namespace Gwosc
             sheetMaterial.SetVector("_BodyA", wellA);
             sheetMaterial.SetVector("_BodyB", wellB);
             sheetMaterial.SetFloat("_T", (float)t);
-            for (int i = 0; i < 3; i++)
+            // The tones' sheets: in a row after the full wave's (read as a sum, a sign between each), or laid over it,
+            // each a little higher than the last and fainter, their names along its near edge.
+            if (ringing && overlaidLaid != tonesOverlaid) LayTones();
+            int slot = 0, count = 0;
+            foreach (var mode in planeModes) if (mode.shown) count++;
+            float fundamental = toneModes != null && toneModes.Count > 0 && toneModes[0] != null ? Mathf.Max(1e-6f, toneModes[0].loudness) : 1f;
+            Vector3 across = Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.right;
+            for (int i = 0; i < tonePlanes.Count; i++)
             {
                 if (tonePlanes[i] == null) continue;
-                bool shown = ringing && tones[i];
+                var mode = planeModes[i];
+                bool shown = ringing && mode.shown;
                 tonePlanes[i].gameObject.SetActive(shown);
                 if (!shown) continue;
+                slot++;
+                Color colour = ToneColour(toneModes.IndexOf(mode));
+                tonePlanes[i].localPosition = tonesOverlaid ? Vector3.up * (0.08f * slot) : RowStep * slot;
+                toneMats[i].SetColor("_Color", new Color(colour.r * 0.3f, colour.g * 0.3f, colour.b * 0.3f, tonesOverlaid ? 0.22f : 0.7f));
                 toneMats[i].SetFloat("_T", (float)t);
-                var (l, m, k) = ToneModes[i];
-                var tone = Binary.Tone(l, m, k);
-                Labels.Add((sourceRoot.transform.TransformPoint(tonePlanes[i].localPosition + NearEdge), $"({l},{m},{k})\n{tone.Frequency:0} Hz, decay {tone.DecayTime * 1000.0:0.0} ms\nx {ToneLoud[i] / ToneLoud[0]:0.##} of the fundamental", toneColours[i]));
+                var tone = Binary.Tone(mode.l, mode.m, mode.n);
+                if (tonesOverlaid)
+                {
+                    // (Their names side by side along the near edge, each in its colour.)
+                    Vector3 at = NearEdge * 1.2f + across * (SheetHalf * 1.6f * ((slot - 0.5f) / count - 0.5f));
+                    Labels.Add((sourceRoot.transform.TransformPoint(at), $"{mode.Name}\n{tone.Frequency:0} Hz, {tone.DecayTime * 1000.0:0.0} ms\nx {mode.loudness / fundamental:0.##}", colour));
+                    continue;
+                }
+                Labels.Add((sourceRoot.transform.TransformPoint(tonePlanes[i].localPosition + NearEdge), $"{mode.Name}\n{tone.Frequency:0} Hz, decay {tone.DecayTime * 1000.0:0.0} ms\nx {mode.loudness / fundamental:0.##} of the fundamental", colour));
                 // (The sign before it: = after the full wave, + between tones.)
-                Labels.Add((sourceRoot.transform.TransformPoint(RowStep * (i + 0.5f)), i == 0 ? "=" : "+", Color.white));
+                Labels.Add((sourceRoot.transform.TransformPoint(RowStep * (slot - 0.5f)), slot == 1 ? "=" : "+", Color.white));
             }
-            if (ringing) Labels.Add((sourceRoot.transform.TransformPoint(NearEdge), "The full wave\nthe tones added up", Color.white));
+            if (ringing) Labels.Add((sourceRoot.transform.TransformPoint(tonesOverlaid ? -NearEdge * 1.1f : NearEdge), tonesOverlaid ? "The full wave\nand its tones laid over it" : "The full wave\nthe tones added up", Color.white));
             // (The sheet in its colour: dark where it is flat, lighter on the crests, darker in the troughs, pale lines.)
             Color c = sheetColour;
             sheetMaterial.SetColor("_Color", new Color(c.r * 0.3f, c.g * 0.3f, c.b * 0.3f, 0.85f));

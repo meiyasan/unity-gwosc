@@ -11,6 +11,8 @@ detectors are shown on Earth with their arms and antenna patterns; a population 
   `GwDetectors` (arms and responses), `SimTimeWarp`.
 - `Runtime/Hud`: the in-game bar, sections and view tools, copied from Sim Weaver (Glitch Art) so the plugin stands
   alone.
+- Tones: any of the remnant's 36 tones there are fits for (l from 2 to 4, m from 0 to l, n from 0 to 2; Berti, Cardoso
+  and Will 2006), listed in `MergerDirector.toneModes`, in a row read as a sum or laid over the full wave's sheet.
 - `Runtime/Data`: GW150914 as recorded and its template, an Earth map; see `Runtime/Data/CREDITS.txt`.
 
 This began as the GWOSC scene of Sim Weaver and was moved here on 2026-11-20.

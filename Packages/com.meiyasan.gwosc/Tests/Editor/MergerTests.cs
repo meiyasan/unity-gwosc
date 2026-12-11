@@ -43,6 +43,27 @@ namespace Gwosc.Tests
             var fundamental = b.Tone(2, 2, 0); var overtone = b.Tone(2, 2, 1); var high = b.Tone(4, 4, 0);
             Assert.Less(overtone.Frequency, fundamental.Frequency); Assert.Less(overtone.DecayTime, 0.5 * fundamental.DecayTime);
             Assert.Greater(high.Frequency, 1.8 * fundamental.Frequency);
+            // Each overtone its own fit: the second is lower and shorter again than the first.
+            var second = b.Tone(2, 2, 2);
+            Assert.Less(second.Frequency, overtone.Frequency); Assert.Less(second.DecayTime, overtone.DecayTime);
+        }
+
+        [Test]
+        public void EveryToneOfTheFitsIsThere()
+        {
+            // l from 2 to 4, m from 0 to l, n from 0 to 2: 3 * (3 + 4 + 5) = 36 tones, each with its own fit.
+            int count = 0;
+            foreach (var (l, m, n) in GwBinary.Tones) { count++; Assert.IsTrue(GwBinary.HasTone(l, m, n), $"({l},{m},{n})"); }
+            Assert.AreEqual(36, count);
+            Assert.IsFalse(GwBinary.HasTone(5, 5, 0)); Assert.IsFalse(GwBinary.HasTone(2, 3, 0)); Assert.IsFalse(GwBinary.HasTone(2, 2, 3));
+            Assert.Throws<ArgumentOutOfRangeException>(() => GwBinary.ToneFit(5, 5, 0, 0.5));
+            // A hole that does not turn: the exact tones (Leaver 1985), M omega and Q = Re / (2 Im), within 3 %.
+            foreach (var (l, m, n, re, im) in new[] { (2, 2, 0, 0.37367, 0.08896), (2, 2, 1, 0.34671, 0.27391), (3, 3, 0, 0.59944, 0.09270), (4, 4, 0, 0.80918, 0.09416), (2, 0, 0, 0.37367, 0.08896) })
+            {
+                var (omega, q) = GwBinary.ToneFit(l, m, n, 0.0);
+                Assert.AreEqual(re, omega, 0.03 * re, $"({l},{m},{n}) frequency");
+                Assert.AreEqual(re / (2.0 * im), q, 0.03 * re / (2.0 * im), $"({l},{m},{n}) Q");
+            }
         }
 
         [Test]
@@ -141,6 +162,22 @@ namespace Gwosc.Tests
                 d.Set(MergerEvent.GW150914, MergerStage.Tones);
                 Assert.IsFalse(d.useFetched);
                 Assert.Less(d.From, -0.03, "the tones' view starts in the inspiral");
+                // The tones' list: as long as wanted, each tone shown a curve and a sheet of its own.
+                Assert.AreEqual(1 + 3, d.Rows[0].curves.Count, "the wave and its three tones at first");
+                Assert.IsTrue(d.AddTone(3, 3, 0)); Assert.IsTrue(d.AddTone(2, 2, 2));
+                Assert.IsFalse(d.AddTone(3, 3, 0), "once"); Assert.IsFalse(d.AddTone(5, 5, 0), "no fit");
+                d.View(MergerStage.Tones);
+                Assert.AreEqual(1 + 5, d.Rows[0].curves.Count);
+                int sheets = 0; foreach (var t in go.GetComponentsInChildren<Transform>(true)) if (t.name.StartsWith("Tone (")) sheets++;
+                Assert.AreEqual(5, sheets, "a sheet for each tone");
+                float far = d.ViewDistance;
+                d.Tone(1, false);
+                Assert.AreEqual(1 + 4, d.Rows[0].curves.Count, "a tone hidden is not added into the wave");
+                d.OverlayTones(true);
+                Assert.Less(d.ViewDistance, far, "laid over the one sheet, the view is near");
+                d.RemoveTone(4); d.View(MergerStage.Tones);
+                Assert.AreEqual(1 + 3, d.Rows[0].curves.Count);
+                d.toneModes = MergerDirector.DefaultTones(); d.OverlayTones(false); d.View(MergerStage.Tones);
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
         }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Gwosc
 {
@@ -112,17 +113,79 @@ namespace Gwosc
             return t;
         }
 
-        /// <summary>The remnant's tone (l, m, n): n = 0 the fundamental, 1 its first overtone. Fits for l = m = 2, 3, 4.</summary>
+        // Berti, Cardoso and Will, Phys. Rev. D 73, 064030 (2006), Tables VIII, IX and X: for each tone (l, m, n),
+        // with m from 0 to l (turning with the hole) and n = 0, 1, 2, the dimensionless frequency
+        // M omega = f1 + f2 (1 - j)^f3 and the quality factor Q = q1 + q2 (1 - j)^q3, for a spin j from 0 to 0.99.
+        // (It knew three rows: every overtone took the (2,2,1)'s and every l = 3 tone the (3,3,0)'s.)
+        static readonly Dictionary<(int l, int m, int n), double[]> fits = new()
+        {
+            [(2, 2, 0)] = new[] { 1.5251, -1.1568, 0.1292, 0.7000, 1.4187, -0.4990 },
+            [(2, 2, 1)] = new[] { 1.3673, -1.0260, 0.1628, 0.1000, 0.5436, -0.4731 },
+            [(2, 2, 2)] = new[] { 1.3223, -1.0257, 0.1860, -0.1000, 0.4206, -0.4256 },
+            [(2, 1, 0)] = new[] { 0.6000, -0.2339, 0.4175, -0.3000, 2.3561, -0.2277 },
+            [(2, 1, 1)] = new[] { 0.5800, -0.2416, 0.4708, -0.3300, 0.9501, -0.2072 },
+            [(2, 1, 2)] = new[] { 0.5660, -0.2740, 0.4960, -0.1000, 0.4173, -0.2774 },
+            [(2, 0, 0)] = new[] { 0.4437, -0.0739, 0.3350, 4.0000, -1.9550, 0.1420 },
+            [(2, 0, 1)] = new[] { 0.4185, -0.0768, 0.4355, 1.2500, -0.6359, 0.1614 },
+            [(2, 0, 2)] = new[] { 0.3734, -0.0794, 0.6306, 0.5600, -0.2589, 0.3034 },
+            [(3, 3, 0)] = new[] { 1.8956, -1.3043, 0.1818, 0.9000, 2.3430, -0.4810 },
+            [(3, 3, 1)] = new[] { 1.8566, -1.2818, 0.1934, 0.2274, 0.8173, -0.4731 },
+            [(3, 3, 2)] = new[] { 1.8004, -1.2558, 0.2133, 0.0400, 0.5445, -0.4539 },
+            [(3, 2, 0)] = new[] { 1.1481, -0.5552, 0.3002, 0.8313, 2.3773, -0.3655 },
+            [(3, 2, 1)] = new[] { 1.1226, -0.5471, 0.3264, 0.2300, 0.8025, -0.3684 },
+            [(3, 2, 2)] = new[] { 1.0989, -0.5550, 0.3569, 0.1000, 0.4804, -0.3784 },
+            [(3, 1, 0)] = new[] { 0.8345, -0.2405, 0.4095, 23.8450, -20.7240, 0.03837 },
+            [(3, 1, 1)] = new[] { 0.8105, -0.2342, 0.4660, 8.8530, -7.8506, 0.03418 },
+            [(3, 1, 2)] = new[] { 0.7684, -0.2252, 0.5805, 2.1800, -1.6273, 0.1136 },
+            [(3, 0, 0)] = new[] { 0.6873, -0.09282, 0.3479, 6.7841, -3.6112, 0.09480 },
+            [(3, 0, 1)] = new[] { 0.6687, -0.09155, 0.4021, 2.0075, -0.9930, 0.12297 },
+            [(3, 0, 2)] = new[] { 0.6343, -0.08915, 0.5117, 0.9000, -0.3409, 0.2679 },
+            [(4, 4, 0)] = new[] { 2.3000, -1.5056, 0.2244, 1.1929, 3.1191, -0.4825 },
+            [(4, 4, 1)] = new[] { 2.3000, -1.5173, 0.2271, 0.3000, 1.1034, -0.4703 },
+            [(4, 4, 2)] = new[] { 2.3000, -1.5397, 0.2321, 0.1100, 0.6997, -0.4607 },
+            [(4, 3, 0)] = new[] { 1.6869, -0.8862, 0.2822, 1.4812, 2.8096, -0.4271 },
+            [(4, 3, 1)] = new[] { 1.6722, -0.8843, 0.2923, 0.4451, 0.9569, -0.4250 },
+            [(4, 3, 2)] = new[] { 1.6526, -0.8888, 0.3081, 0.2200, 0.5904, -0.4236 },
+            [(4, 2, 0)] = new[] { 1.2702, -0.4685, 0.3835, -3.6000, 7.7749, -0.1491 },
+            [(4, 2, 1)] = new[] { 1.2462, -0.4580, 0.4139, -1.5000, 2.8601, -0.1392 },
+            [(4, 2, 2)] = new[] { 1.2025, -0.4401, 0.4769, -1.5000, 2.2784, -0.1124 },
+            [(4, 1, 0)] = new[] { 1.0507, -0.2478, 0.4348, 14.0000, -9.8240, 0.09047 },
+            [(4, 1, 1)] = new[] { 1.0337, -0.2439, 0.4695, 4.2000, -2.8399, 0.1081 },
+            [(4, 1, 2)] = new[] { 1.0019, -0.2374, 0.5397, 2.2000, -1.4195, 0.1372 },
+            [(4, 0, 0)] = new[] { 0.9175, -0.1144, 0.3511, 7.0000, -2.7934, 0.1708 },
+            [(4, 0, 1)] = new[] { 0.9028, -0.1127, 0.3843, 2.2000, -0.8308, 0.2023 },
+            [(4, 0, 2)] = new[] { 0.8751, -0.1096, 0.4516, 1.2000, -0.4159, 0.2687 },
+        };
+
+        /// <summary>Every tone there is a fit for: l from 2 to 4, m from l down to 0, n from 0 to 2.</summary>
+        public static IEnumerable<(int l, int m, int n)> Tones
+        {
+            get
+            {
+                for (int l = 2; l <= 4; l++)
+                    for (int m = l; m >= 0; m--)
+                        for (int n = 0; n <= 2; n++) yield return (l, m, n);
+            }
+        }
+
+        /// <summary>Whether there is a fit for the tone (l, m, n).</summary>
+        public static bool HasTone(int l, int m, int n) => fits.ContainsKey((l, m, n));
+
+        /// <summary>A tone of a hole of spin j, without its mass: its frequency times the mass (M omega, in units
+        /// where G = c = 1) and its quality factor Q = pi f tau. The fits hold from j = 0 to 0.99.</summary>
+        public static (double omega, double q) ToneFit(int l, int m, int n, double spin)
+        {
+            if (!fits.TryGetValue((l, m, n), out var c)) throw new ArgumentOutOfRangeException(nameof(l), $"No fit for the tone ({l},{m},{n}): l from 2 to 4, m from 0 to l, n from 0 to 2.");
+            double x = 1.0 - Math.Clamp(spin, 0.0, 0.99);
+            return (c[0] + c[1] * Math.Pow(x, c[2]), c[3] + c[4] * Math.Pow(x, c[5]));
+        }
+
+        /// <summary>The remnant's tone (l, m, n): n = 0 the fundamental of its (l, m), 1 and 2 its overtones; its
+        /// frequency and decay time from the remnant's mass and spin. See <see cref="Tones"/> for those there are.</summary>
         public GwTone Tone(int l, int m, int n)
         {
-            double f1, f2, f3, q1, q2, q3;
-            if (l == 2 && n == 0) { f1 = 1.5251; f2 = -1.1568; f3 = 0.1292; q1 = 0.7000; q2 = 1.4187; q3 = -0.4990; }
-            else if (l == 2) { f1 = 1.3673; f2 = -1.0260; f3 = 0.1628; q1 = 0.1000; q2 = 0.5436; q3 = -0.4731; }
-            else if (l == 3) { f1 = 1.8956; f2 = -1.3043; f3 = 0.1818; q1 = 0.9000; q2 = 2.3430; q3 = -0.4810; }
-            else { f1 = 2.3000; f2 = -1.5056; f3 = 0.2244; q1 = 1.1929; q2 = 3.1191; q3 = -0.4825; }
-            double spin = 1.0 - Math.Min(FinalSpin, 0.999);
-            double f = (f1 + f2 * Math.Pow(spin, f3)) / (2.0 * Math.PI * FinalMass * SunSeconds);
-            double q = q1 + q2 * Math.Pow(spin, q3);
+            var (omega, q) = ToneFit(l, m, n, FinalSpin);
+            double f = omega / (2.0 * Math.PI * FinalMass * SunSeconds);
             return new GwTone(l, m, n, f, q / (Math.PI * f));
         }
     }
