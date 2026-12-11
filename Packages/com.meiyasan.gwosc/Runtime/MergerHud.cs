@@ -243,7 +243,7 @@ namespace Gwosc
             string[] names = { "Merger", "Earth", "Interferometer", "Tones" };
             foreach (MergerStage s in Enum.GetValues(typeof(MergerStage))) { var view = s; views.Add(Btn(names[(int)s], director.stage == s, () => director.View(view))); }
             panel.Add(views);
-            var auto = new Toggle("Go to the next view automatically") { value = director.autoAdvance };
+            var auto = new Toggle("Play the views in turn, round and round") { value = director.autoAdvance };
             auto.AddToClassList("toggle");
             auto.RegisterValueChangedCallback(e => director.autoAdvance = e.newValue);
             panel.Add(auto);

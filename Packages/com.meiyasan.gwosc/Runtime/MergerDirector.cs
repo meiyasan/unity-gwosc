@@ -83,7 +83,7 @@ namespace Gwosc
         public MergerEvent merger = MergerEvent.GW150914;
         public MergerStage stage = MergerStage.Source;
         public bool playing = true;
-        [Tooltip("Go on to the next view by itself when one is over (off: it waits for the Right Arrow key or a view chosen in the side menu, so there is time to talk).")] public bool autoAdvance;
+        [Tooltip("The story plays by itself: each view goes on to the next when it is over, and after the tones the merger starts again, round and round (off: it waits for the Right Arrow key or a view chosen in the side menu, so there is time to talk).")] public bool autoAdvance = true;
         [Tooltip("A view that is over starts again by itself, round and round.")] public bool loop;
         [Tooltip("The interferometer shown in the Interferometer view: one of the event's observatories, in their order of arrival.")] [Observatory] public int detector;
         [Tooltip("More events, from GWOSC's catalogue; one fetched by its name is added to them.")] public List<MergerCustom> events = Catalogue();
@@ -114,8 +114,18 @@ namespace Gwosc
         public double To { get; private set; }
         public double T => warp.Time;
         [Tooltip("The clock keeps the speed it starts a view with: no slowing down where the wave is strongest (the merger passes in a blink).")] public bool evenPace;
-        /// <summary>The speed the clock has with <see cref="evenPace"/>: the curve's at the view's start.</summary>
-        public float EvenSpeed => Mathf.Max(1e-5f, warp.speed.Evaluate((float)From));
+        /// <summary>The speed the clock has with <see cref="evenPace"/>: the curve's at the view's start, and never
+        /// slower than at the merger (a heavy pair's view starts late, in a stretch slower than the merger's: Even
+        /// speed was then slower than Slow at the merger, 1,450 times slower than real time for GW190521).</summary>
+        public float EvenSpeed
+        {
+            get
+            {
+                float speed = warp.speed.Evaluate((float)From);
+                if (From < 0.0 && To > 0.0) speed = Mathf.Max(speed, warp.speed.Evaluate(0f));
+                return Mathf.Max(1e-5f, speed);
+            }
+        }
 
         /// <summary>The clock put at a time of the event, in seconds from the peak (within the view's span); what is shown follows at once.</summary>
         public void Seek(double seconds)
@@ -522,6 +532,9 @@ namespace Gwosc
                 case MergerStage.Source:
                     From = sourceFrom; To = ringEnd + cross;
                     float s1 = (-sourceFrom - slow) / 9f, s2 = (0.6f * slow + ringEnd) / 22f, s3 = cross / 3f;
+                    // (The inspiral never slower than the merger: a heavy pair starts a few hundredths of a second
+                    // before its peak, and its short inspiral took a fortieth of that a second, slower than all after.)
+                    s1 = Mathf.Max(s1, s2);
                     // The two becoming one takes a millisecond or two: slower again from just before they touch
                     // until just after they are one, so it is seen and not a blink.
                     // Two neutron stars run together in a few hundredths of a millisecond, where two black holes
@@ -1171,7 +1184,8 @@ namespace Gwosc
                 if (Intro > 0f) Intro -= Time.unscaledDeltaTime;
                 else if (!Finished) { if (evenPace) warp.AdvanceEvenly(Time.unscaledDeltaTime * pace, EvenSpeed); else warp.Advance(Time.unscaledDeltaTime * pace); }
                 else if (loop) { skipIntro = true; Restart(); return; }
-                else if (autoAdvance && stage != MergerStage.Tones) { Next(); return; }
+                // (After the tones, the merger again: the story round and round. It stopped there.)
+                else if (autoAdvance) { Next(); return; }
             }
             Sing();
             Show();

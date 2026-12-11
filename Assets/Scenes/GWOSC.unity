@@ -244,7 +244,7 @@ MonoBehaviour:
   merger: 0
   stage: 0
   playing: 1
-  autoAdvance: 0
+  autoAdvance: 1
   loop: 0
   detector: 0
   events:
