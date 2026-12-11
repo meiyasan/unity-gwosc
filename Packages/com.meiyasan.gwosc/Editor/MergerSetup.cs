@@ -50,6 +50,14 @@ namespace Gwosc.Editor
                 var ui = new GameObject("HUD", typeof(UIDocument));
                 ui.GetComponent<UIDocument>().panelSettings = panel;
                 ui.AddComponent<MergerHud>().Wire(director, AssetDatabase.LoadAssetAtPath<StyleSheet>(Ui + "/MergerHud.uss"));
+                // The game's bar (with Learn, the open book), and the tour behind Learn: the merger told step by step.
+                ui.AddComponent<SimHudBar>();
+                var learn = new GameObject("Learn", typeof(UIDocument));
+                var learnDoc = learn.GetComponent<UIDocument>();
+                learnDoc.panelSettings = panel; learnDoc.sortingOrder = 1;
+                var tour = learn.AddComponent<MergerTour>();
+                tour.script = AssetDatabase.LoadAssetAtPath<TextAsset>(Root + "/Resources/" + MergerTour.ResourceName + ".json");
+                tour.Place();
 
                 EditorSceneManager.SaveScene(scene, ScenePath);
                 var list = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);

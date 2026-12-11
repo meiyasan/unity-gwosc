@@ -21,5 +21,11 @@
     "com.unity.modules.audio": "1.0.0",
     "com.unity.modules.imageconversion": "1.0.0",
     "com.unity.modules.uielements": "1.0.0"
+  },
+  "glitchr": {
+    "namespace": "Gwosc.Editor",
+    "embed": [
+      "playerbar"
+    ]
   }
 }

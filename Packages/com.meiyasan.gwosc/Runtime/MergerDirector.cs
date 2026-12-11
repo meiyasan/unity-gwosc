@@ -87,9 +87,9 @@ namespace Gwosc
         // second would show at the clock's speed there, so a step is as fine where the clock is slow; but never less
         // than a 150th of the view (in its deep slow motion a step was a fraction of a millisecond: nothing moved,
         // and the buttons seemed not to work).
-        bool ISimTransport.Playing { get => playing; set => playing = value; }
-        bool ISimTransport.CanStepBack => Binary != null && T > From;
-        void ISimTransport.Step(int direction)
+        bool IHudTransport.Playing { get => playing; set => playing = value; }
+        bool IHudTransport.CanStepBack => Binary != null && T > From;
+        void IHudTransport.Step(int direction)
         {
             if (Binary == null) return;
             double span = 0.1 * System.Math.Max(1e-7, warp.speed.Evaluate((float)T)) * Mathf.Max(0.05f, pace);

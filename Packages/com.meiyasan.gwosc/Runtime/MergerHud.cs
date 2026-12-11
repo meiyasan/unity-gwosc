@@ -162,6 +162,8 @@ namespace Gwosc
             Parts();
             cam = Camera.main;
             Build();
+            // (The merger told step by step behind the bar's Learn button: given to the scene if it has no tour.)
+            MergerTour.Ensure(GetComponent<UIDocument>());
         }
 
         // The left panel, made again when the event, the view, the observatory or the pause changes.
@@ -791,7 +793,8 @@ namespace Gwosc
         // in UTC, large, and under it the parameter estimate in use.
         void Banner()
         {
-            bool show = !sideShown && eventCard;
+            // (Not while Learn is open: the tour's step is where the banner would be.)
+            bool show = !sideShown && eventCard && !HudLearn.Active;
             banner.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
             if (!show) return;
             // (Made again only when what it says changes.)
@@ -852,8 +855,9 @@ namespace Gwosc
             if (Application.isPlaying)
             {
                 if (Input.GetKeyDown(KeyCode.Space)) { if (director.Finished) director.Restart(); else director.playing = !director.playing; }
-                if (Input.GetKeyDown(KeyCode.RightArrow)) director.Next();
-                if (Input.GetKeyDown(KeyCode.LeftArrow)) Back();
+                // (While Learn is open the arrows go through the tour's steps, each of which picks its own view.)
+                if (!HudLearn.Active && Input.GetKeyDown(KeyCode.RightArrow)) director.Next();
+                if (!HudLearn.Active && Input.GetKeyDown(KeyCode.LeftArrow)) Back();
                 int step = Input.GetKeyDown(KeyCode.DownArrow) ? 1 : Input.GetKeyDown(KeyCode.UpArrow) ? -1 : 0;
                 if (step != 0)
                 {
