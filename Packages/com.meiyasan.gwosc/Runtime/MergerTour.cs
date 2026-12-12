@@ -1,19 +1,19 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace Gwosc
 {
     /// <summary>
-    /// The merger told step by step, behind the bar's Learn button (an open book): the two bodies, the wave's three
-    /// parts, the slow motion, the Earth, the interferometer, the Q-transform and the tones, each step putting the
-    /// scene in its view. Forge Toolkit's JSON tour (<see cref="HudJsonTour"/>, embedded in this package): the
-    /// values its steps set are noted when Learn opens and put back when it closes, so the visitor finds the scene
-    /// as they left it. Its steps are in <see cref="ResourceName"/>.json (Runtime/Resources) unless a script is given.
-    /// The HUD adds one in Play to a scene that has none.
-    /// It has no play button of its own: it goes with the merger's clock (the bar's, the strip's, Space), on to the
-    /// next step while the merger plays, standing still while it is paused; its steps are its timeline's marks and
-    /// the arrow keys. A mark's target "hud:&lt;class&gt;" frames a part of the merger's HUD (hud:plots, the strip).
+    /// The merger told behind the bar's Learn button (an open book), one step a view: the two black holes merging, the
+    /// wave reaching the Earth, a detector hearing it, the new black hole ringing. Forge Toolkit's JSON tour
+    /// (<see cref="HudJsonTour"/>, embedded in this package), following the merger's clock (<see cref="IHudClock"/>,
+    /// the director's): a step lasts as long as its view plays, its points come as the view reaches what they speak
+    /// of, and its marks ring a part of the scene or of the strip while it is on the screen; after the tones, the
+    /// merger again. The values its steps set are noted when Learn opens and put back when it closes, so the visitor
+    /// finds the scene as they left it. Its steps are in <see cref="ResourceName"/>.json (Runtime/Resources) unless a
+    /// script is given. The HUD adds one in Play to a scene that has none.
+    /// It has no play button of its own: it goes with the merger's clock (the bar's, the strip's, Space), standing
+    /// still while it is paused; its steps are its timeline's marks and the arrow keys.
     /// </summary>
     [RequireComponent(typeof(UIDocument)), AddComponentMenu("GWOSC/Merger Tour")]
     public class MergerTour : HudJsonTour
@@ -55,38 +55,69 @@ namespace Gwosc
         protected override void Update()
         {
             base.Update();
-            if (!Application.isPlaying || !Learning) { sceneWasPlaying = null; return; }
             if (director == null) director = FindFirstObjectByType<MergerDirector>();
+            if (!Application.isPlaying || !Learning) { sceneWasPlaying = null; return; }
             if (director == null) return;
             bool playing = director.playing;
-            // Played: the tour goes on with it (it stops by itself after its last step, until played again).
+            // Played: the tour goes on with it (after the tones, the merger again: the story goes round).
             if (playing != sceneWasPlaying) { sceneWasPlaying = playing; if (playing) Playing = true; }
             // Paused (a step chosen meanwhile too): its time stands still, the point being read with it.
             if (!playing && !Held) { Playing = true; Playing = false; }
         }
 
-        // ---- Marks on the HUD's own parts ---------------------------------------------------------------------------
+        // ---- Marks on the HUD's own parts, and on the observatories by their order ----------------------------------
 
-        TextAsset parsed; TourFile file;
-
-        protected override void Marks(int step, int bullet, List<TourMark> into)
+        /// <summary>
+        /// The targets of the merger's marks, beyond the scene's GameObjects: "hud:&lt;class&gt;", a part of the
+        /// merger's HUD by its class (hud:plots, the strip; hud:spectro, its Q-transform); "strip:&lt;from&gt;..&lt;until&gt;",
+        /// the strip's span of time between two moments of the view (strip:start..coalescence, its red inspiral);
+        /// "{first}" and "{last}" in a name stand for the code of the first and the last observatory the wave reaches
+        /// ("Ring {first}": that observatory's ring of free masses).
+        /// </summary>
+        protected override bool Area(TourMarkData m, Camera cam, out Rect area)
         {
-            base.Marks(step, bullet, into);
-            if (!Learning || bullet < 0 || script == null) return;
-            if (parsed != script) { parsed = script; try { file = JsonUtility.FromJson<TourFile>(script.text); } catch { file = null; } }
-            if (file?.steps == null || step >= file.steps.Length) return;
-            VisualElement hud = null;
-            foreach (var m in file.steps[step].marks ?? System.Array.Empty<TourMarkData>())
+            area = default;
+            string target = m.target ?? "";
+            if (target.StartsWith(HudTarget) || target.StartsWith(StripTarget))
             {
-                if (m.bullet != bullet || string.IsNullOrEmpty(m.target) || !m.target.StartsWith(HudTarget)) continue;
-                hud ??= FindFirstObjectByType<MergerHud>()?.GetComponent<UIDocument>()?.rootVisualElement;
-                var part = hud?.Q(className: m.target.Substring(HudTarget.Length));
-                if (part == null || part.resolvedStyle.display == DisplayStyle.None) continue;
+                var hud = FindFirstObjectByType<MergerHud>();
+                var root = hud != null ? hud.GetComponent<UIDocument>()?.rootVisualElement : null;
+                if (root == null) return false;
+                Rect? found = null;
+                if (target.StartsWith(StripTarget))
+                {
+                    string span = target.Substring(StripTarget.Length);
+                    int cut = span.IndexOf("..", System.StringComparison.Ordinal);
+                    if (cut > 0 && director != null) found = hud.StripSpan(Moment(span.Substring(0, cut), true), Moment(span.Substring(cut + 2), false));
+                }
+                else
+                {
+                    var part = root.Q(className: target.Substring(HudTarget.Length));
+                    if (part != null && part.resolvedStyle.display != DisplayStyle.None) found = part.worldBound;
+                }
                 // (The HUD and the tour are drawn on the same panel settings: one panel, its coordinates the tour's.)
-                Rect r = part.worldBound;
-                if (float.IsNaN(r.width) || r.width <= 0f || r.height <= 0f) continue;
-                into.Add(new TourMark { Shape = TourMarkShape.Box, Dashed = !m.solid, Label = m.label, A = r.min - Vector2.one * 6f, B = r.max + Vector2.one * 6f });
+                if (found is not { } r || float.IsNaN(r.width) || r.width <= 0f || r.height <= 0f) return false;
+                area = r;
+                return true;
             }
+            if (director != null && target.Contains("{"))
+            {
+                var named = new TourMarkData { shape = m.shape, target = target.Replace("{first}", director.ArrivalCode(true) ?? "").Replace("{last}", director.ArrivalCode(false) ?? ""), screen = m.screen, point = m.point, radius = m.radius };
+                return base.Area(named, cam, out area);
+            }
+            return base.Area(m, cam, out area);
+        }
+
+        /// <summary>A mark's target that is a span of the merger's strip between two moments of the view.</summary>
+        public const string StripTarget = "strip:";
+
+        // A moment of the view in its clock's seconds: start and end are the strip's own ends.
+        double Moment(string name, bool start)
+        {
+            name = name.Trim();
+            if (name == "start") return double.NegativeInfinity;
+            if (name == "end") return double.PositiveInfinity;
+            return director.MomentAt(name, out double t) ? t : start ? double.NegativeInfinity : double.PositiveInfinity;
         }
 
         /// <summary>

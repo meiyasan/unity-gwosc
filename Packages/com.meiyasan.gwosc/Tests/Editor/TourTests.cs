@@ -20,7 +20,7 @@ namespace Gwosc.Tests
         {
             Assert.IsNotNull(Resources.Load<TextAsset>(MergerTour.ResourceName), "found where the tour looks for it");
             var t = Read();
-            Assert.That(t.steps.Length, Is.InRange(4, 9), "a reasonable number of steps");
+            Assert.That(t.steps.Length, Is.InRange(1, 9), "a reasonable number of steps");
             foreach (var s in t.steps)
             {
                 Assert.IsFalse(string.IsNullOrWhiteSpace(s.title), "a step without a name");
@@ -96,6 +96,88 @@ namespace Gwosc.Tests
         }
 
         [Test]
+        public void OneStepAViewFollowingTheMergersClock()
+        {
+            var t = Read();
+            Assert.IsTrue(t.followScene, "the tour goes with the merger's clock");
+            Assert.IsTrue(t.round, "after the tones, the merger again, as the story goes");
+            var views = Enum.GetNames(typeof(MergerStage));
+            Assert.AreEqual(views.Length, t.steps.Length, "one step a view");
+            for (int i = 0; i < t.steps.Length; i++)
+            {
+                var s = t.steps[i];
+                Assert.AreEqual(views[i], s.view, $"{s.title}: the views in the story's order");
+                Assert.IsTrue(s.actions.Any(a => a.method == "stage" && a.argument == s.view), $"{s.title}: its view set when it opens");
+                // (The tour plays the view again or goes on: the merger neither repeats it nor goes on by itself meanwhile.)
+                Assert.IsTrue(s.actions.Any(a => a.method == "autoAdvance" && a.argument == "false"), s.title);
+                Assert.IsTrue(s.actions.Any(a => a.method == "loop" && a.argument == "false"), s.title);
+            }
+        }
+
+        [Test]
+        public void CuesAreMomentsOfTheirViewInTheirOrder()
+        {
+            var go = new GameObject("Tour test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                foreach (var e in new[] { MergerEvent.GW150914, MergerEvent.GW170817 })
+                    foreach (var s in Read().steps)
+                    {
+                        d.Set(e, (MergerStage)Enum.Parse(typeof(MergerStage), s.view));
+                        float last = 0f;
+                        foreach (var at in s.at ?? Array.Empty<string>())
+                        {
+                            if (string.IsNullOrEmpty(at)) continue;
+                            Assert.IsTrue(HudTour.Cue(at, d, out float p), $"{e} {s.title}: cue {at}");
+                            Assert.GreaterOrEqual(p, last, $"{e} {s.title}: {at} after the points before it");
+                            Assert.Less(p, 0.97f, $"{e} {s.title}: {at} leaves time to read it");
+                            last = p;
+                        }
+                        foreach (var m in s.marks ?? Array.Empty<TourMarkData>())
+                        {
+                            foreach (var cue in new[] { m.from, m.until })
+                                if (!string.IsNullOrEmpty(cue)) Assert.IsTrue(HudTour.Cue(cue, d, out _), $"{e} {s.title}: mark cue {cue}");
+                            if (m.target != null && m.target.StartsWith(MergerTour.StripTarget))
+                                foreach (var name in m.target.Substring(MergerTour.StripTarget.Length).Split(new[] { ".." }, StringSplitOptions.None))
+                                    Assert.IsTrue(name == "start" || name == "end" || d.MomentAt(name, out _), $"{s.title}: strip moment {name}");
+                        }
+                    }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void TheViewAsSeenGivesTheSlowMergerItsShare()
+        {
+            var go = new GameObject("Tour test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                d.Set(MergerEvent.GW150914, MergerStage.Source);
+                Assert.AreEqual(0f, d.ViewedPart(d.From), 1e-4f);
+                Assert.AreEqual(1f, d.ViewedPart(d.To), 1e-4f);
+                float before = 0f;
+                for (int i = 0; i <= 200; i++) { float p = d.ViewedPart(d.From + (d.To - d.From) * i / 200.0); Assert.GreaterOrEqual(p, before - 1e-6f, "never falling"); before = p; }
+                for (int i = 0; i <= 10; i++) Assert.AreEqual(i / 10f, d.ViewedPart(d.TimeAtPart(i / 10f)), 2e-3f, "the time at a part, undone");
+                Assert.IsTrue(d.MomentAt("coalescence", out double c));
+                Assert.Less(d.ViewedPart(c), (float)((c - d.From) / (d.To - d.From)), "the slow merger takes more of the view than of the clock");
+                IHudClock clock = d;
+                Assert.AreEqual("Source", clock.View);
+                clock.Seek(0.5f);
+                Assert.AreEqual(0.5f, clock.Part, 2e-3f);
+                Assert.IsFalse(clock.Over);
+                d.evenPace = true;
+                Assert.AreEqual((float)((c - d.From) / (d.To - d.From)), d.ViewedPart(c), 1e-4f, "Even speed: the clock as it is");
+                d.Set(MergerEvent.GW150914, MergerStage.Earth);
+                Assert.AreEqual("Earth", clock.View);
+                Assert.IsTrue(d.MomentAt("first", out double first) && d.MomentAt("last", out double lastAt) && first <= lastAt);
+                Assert.IsNotNull(d.ArrivalCode(true));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
         public void TheBarIsTheToolkits()
         {
             // The game's bar is the toolkit's player bar (with Learn), the merger its transport, the HUD a scene's HUD.
@@ -103,6 +185,26 @@ namespace Gwosc.Tests
             Assert.IsTrue(typeof(IHudTransport).IsAssignableFrom(typeof(MergerDirector)));
             Assert.IsTrue(typeof(IHudScene).IsAssignableFrom(typeof(MergerHud)) && typeof(IHudView).IsAssignableFrom(typeof(MergerHud)));
             Assert.IsTrue(typeof(HudJsonTour).IsAssignableFrom(typeof(MergerTour)));
+        }
+
+        [Test]
+        public void TheBarsStepsGoFromViewToView()
+        {
+            // (The strip's own player steps the clock; the bar's back and on go to the view before and the next, round.)
+            var go = new GameObject("Bar test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                d.Set(MergerEvent.GW150914, MergerStage.Source);
+                IHudTransport bar = d;
+                Assert.IsTrue(bar.CanStepBack, "from the merger, back to the tones");
+                StringAssert.Contains("Earth", bar.StepTip(1));
+                StringAssert.Contains("Tones", bar.StepTip(-1));
+                bar.Step(1); Assert.AreEqual(MergerStage.Earth, d.stage);
+                bar.Step(-1); bar.Step(-1); Assert.AreEqual(MergerStage.Tones, d.stage, "round the story");
+                Assert.IsTrue(d.playing, "a view goes on playing");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
         }
 
         static Type TypeNamed(string name) => typeof(MergerDirector).Assembly.GetTypes().FirstOrDefault(t => t.Name == name);

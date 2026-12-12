@@ -1,4 +1,4 @@
-// Generated from Forge Toolkit 0.6.0 (Runtime/Hud/HudTourEdits.cs): do not edit.
+// Generated from Forge Toolkit 0.7.0 (Runtime/Hud/HudTourEdits.cs): do not edit.
 // This plugin's own copy, so it needs no toolkit. Change the toolkit's file, then decouple again.
 using System;
 using System.Collections.Generic;
@@ -269,7 +269,17 @@ namespace Gwosc
                 var names = page.In(read);
                 string title = !string.IsNullOrEmpty(names?.title) ? names.title : page.title, shortTitle = !string.IsNullOrEmpty(names?.shortTitle) ? names.shortTitle : page.shortTitle;
                 var step = new TourStep(title ?? "", shortTitle ?? "", string.IsNullOrEmpty(page.code) ? null : page.code, texts) { Seconds = page.seconds };
-                if (k >= 0) step.Sliders = own[k].Sliders;
+                if (k >= 0)
+                {
+                    step.Sliders = own[k].Sliders;
+                    // (The view its picture goes with, and each point's cue: the cue of the tour's own point it stands for.)
+                    step.View = own[k].View;
+                    if (own[k].At != null)
+                    {
+                        step.At = new string[texts.Length];
+                        for (int i = 0; i < texts.Length; i++) { int o = (page.points[i]?.own ?? 0) - 1; step.At[i] = o >= 0 && o < own[k].At.Length ? own[k].At[o] : null; }
+                    }
+                }
                 shown.Add(step); sceneOf.Add(k); shownPages.Add(page);
             }
             if (shown.Count == 0) { shown.Add(new TourStep("No steps", "Tour", null, "Every step of this tour is left out: tick Shown on one in the Inspector.")); sceneOf.Add(-1); shownPages.Add(null); }
@@ -296,7 +306,9 @@ namespace Gwosc
 
         // ---- The point being read: its part of the picture, its move ------------------------------------------------
 
-        float StepPart => Application.isPlaying && at < Shown.Count ? Mathf.Clamp01(InStep / Shown[at].Duration) : 0f;
+        /// <summary>How far through the step shown its time is, 0 to 1 (Play only): with a scene's clock that the step
+        /// follows, how far through its view the scene is.</summary>
+        protected float StepPart => Application.isPlaying && at < Shown.Count ? Mathf.Clamp01(InStep / Shown[at].Duration) : 0f;
 
         /// <summary>How far the point being read is through its time, 0 to 1 (a step without points: the step's).</summary>
         public float BulletPart
@@ -304,7 +316,10 @@ namespace Gwosc
             get
             {
                 int b = CurrentBullet;
-                return b < 0 ? StepPart : Mathf.Clamp01(StepPart * Shown[at].Bullets.Length - b);
+                if (b < 0) return StepPart;
+                var s = PointStarts;
+                float from = s[b], to = b + 1 < s.Count ? s[b + 1] : 1f;
+                return to - from > 1e-5f ? Mathf.Clamp01((StepPart - from) / (to - from)) : 1f;
             }
         }
 

@@ -1,13 +1,23 @@
 {
+  "followScene": true,
+  "round": true,
+  "keepPanels": false,
   "steps": [
     {
-      "title": "Two black holes",
+      "title": "Two black holes merge",
       "shortTitle": "Merger",
+      "view": "Source",
       "bullets": [
-        "Two black holes turn round each other. They lose energy to gravitational waves, so they come closer and turn faster.",
-        "The grid is spacetime. Each body makes a dent in it. One square is the same number of kilometres for every event.",
-        "The wave goes out from the pair as a spiral. Its frequency is two times the orbit frequency: it rises to the merger (a chirp).",
-        "In the end the two bodies touch and become one black hole."
+        "Two black holes turn round each other. The grid is space: each one makes a dent in it.",
+        "They lose energy to gravitational waves, so they come closer and turn faster. The strip at the foot is that wave; red, the inspiral.",
+        "Blue, the coalescence: they touch and become one black hole. The clock slows down here, so that it can be seen.",
+        "Green, the ringing: the new black hole settles down. The wave carries away the mass the pair lost."
+      ],
+      "at": [
+        "",
+        "",
+        "coalescence",
+        "ringing"
       ],
       "file": "Packages/com.meiyasan.gwosc/Runtime/GwBinary.cs",
       "code": "public double Frequency(double t)\n{\n    if (t <= 0.0) return Math.Pow(5.0 / (256.0 * (tau0 - t)), 0.375) * Math.Pow(mc, -0.625) / Math.PI;\n    return RingFrequency - (RingFrequency - PeakFrequency) * Math.Exp(-t / blend);",
@@ -25,7 +35,7 @@
         {
           "component": "MergerDirector",
           "method": "loop",
-          "argument": "true"
+          "argument": "false"
         }
       ],
       "marks": [
@@ -33,102 +43,53 @@
           "bullet": 0,
           "shape": "circle",
           "target": "Body 1",
-          "label": "black hole"
+          "label": "black hole",
+          "seconds": 7
         },
         {
           "bullet": 0,
           "shape": "circle",
-          "target": "Body 2"
-        }
-      ]
-    },
-    {
-      "title": "Inspiral, coalescence, ringing",
-      "shortTitle": "Parts",
-      "bullets": [
-        "The strip at the foot of the screen is the wave against time. Zero is the peak of the wave.",
-        "Red: the inspiral, the orbit getting smaller. Blue: the coalescence, the two bodies merging. Green: the ringing of the new black hole.",
-        "Click or drag on the strip to go to a moment: the clock pauses there, and the tour with it. A click on the dashed line goes to the merger."
-      ],
-      "file": "Packages/com.meiyasan.gwosc/Runtime/GwBinary.cs",
-      "code": "public double Amplitude(double t) => t <= 0.0 ? AmplitudeAt(Frequency(t)) : PeakAmplitude * Math.Exp(-t / RingTime);\n\n/// <summary>The strain (plus polarisation, face on).</summary>\npublic double Strain(double t) => Amplitude(t) * Math.Cos(Phase(t));",
-      "actions": [
-        {
-          "component": "MergerDirector",
-          "method": "stage",
-          "argument": "Source"
+          "target": "Body 2",
+          "seconds": 7
         },
         {
-          "component": "MergerDirector",
-          "method": "autoAdvance",
-          "argument": "false"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "loop",
-          "argument": "true"
-        }
-      ],
-      "marks": [
-        {
-          "bullet": 0,
+          "bullet": 1,
           "shape": "box",
-          "target": "hud:plots",
-          "label": "the wave against time"
-        }
-      ]
-    },
-    {
-      "title": "Slow motion",
-      "shortTitle": "Time",
-      "bullets": [
-        "A merger takes less than a second, so the views are in slow motion. The readout says how many times slower.",
-        "Slow at the merger: near the merger the clock goes slower still, so that it can be seen.",
-        "Even speed: the clock keeps one speed for the whole view, and the merger passes quickly.",
-        "Pace makes the whole story faster or slower."
-      ],
-      "file": "Packages/com.meiyasan.gwosc/Runtime/SimTimeWarp.cs",
-      "code": "float target = Mathf.Max(0f, speed.Evaluate((float)Time));\n// It gathers speed with ease but slows at once: a slow stretch may be far shorter, in the clock's own\n// seconds, than what the clock would run through while easing down, and it would be over before seen.\nSpeed = ease <= 0f || target < Speed ? target : Mathf.Lerp(Speed, target, 1f - Mathf.Exp(-ease * dt));\nTime += dt * (double)Speed;",
-      "actions": [
-        {
-          "component": "MergerDirector",
-          "method": "stage",
-          "argument": "Source"
+          "target": "strip:start..coalescence",
+          "label": "inspiral",
+          "seconds": 8
         },
         {
-          "component": "MergerDirector",
-          "method": "evenPace",
-          "argument": "false"
+          "bullet": 2,
+          "shape": "box",
+          "target": "strip:coalescence..ringing",
+          "label": "coalescence",
+          "seconds": 8
         },
         {
-          "component": "MergerDirector",
-          "method": "autoAdvance",
-          "argument": "false"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "loop",
-          "argument": "true"
-        }
-      ],
-      "sliders": [
-        {
-          "label": "Pace",
-          "component": "MergerDirector",
-          "field": "pace",
-          "min": 0.05,
-          "max": 4.0
+          "bullet": 3,
+          "shape": "box",
+          "target": "strip:ringing..end",
+          "label": "ringing",
+          "seconds": 8
         }
       ]
     },
     {
       "title": "The wave reaches the Earth",
       "shortTitle": "Earth",
+      "view": "Earth",
       "bullets": [
-        "The wave travels at the speed of light. It reaches one detector some milliseconds before another.",
-        "The difference in time tells where the wave comes from in the sky.",
-        "Each detector is an L of two arms. How much of the wave it measures depends on the direction of its arms.",
-        "Round each detector, a ring of free masses: the wave squeezes it one way and stretches it the other."
+        "The wave crosses space at the speed of light, for millions of years, to the Earth.",
+        "Each observatory is an L of two arms, with a ring of free masses round it.",
+        "The wave reaches one observatory a few milliseconds before the other: that difference tells where in the sky it came from.",
+        "It squeezes each ring one way and stretches it the other. How much an observatory measures depends on how its arms face the wave."
+      ],
+      "at": [
+        "",
+        "",
+        "first-6%",
+        "last+2%"
       ],
       "file": "Packages/com.meiyasan.gwosc/Runtime/GwDetectors.cs",
       "code": "public static double Arrival(GwDetector detector, Vector3 travel) => EarthKm * (double)Vector3.Dot(detector.Up, travel) / GwBinary.LightKm;",
@@ -146,7 +107,7 @@
         {
           "component": "MergerDirector",
           "method": "loop",
-          "argument": "true"
+          "argument": "false"
         }
       ],
       "marks": [
@@ -154,24 +115,54 @@
           "bullet": 0,
           "shape": "circle",
           "target": "Globe",
-          "label": "the Earth"
+          "label": "the Earth",
+          "seconds": 6
+        },
+        {
+          "bullet": 1,
+          "shape": "circle",
+          "target": "{first}",
+          "label": "an observatory",
+          "seconds": 7
         },
         {
           "bullet": 2,
           "shape": "circle",
-          "target": "L1",
-          "label": "Livingston"
+          "target": "{first}",
+          "label": "first",
+          "from": "first",
+          "seconds": 4
+        },
+        {
+          "bullet": 2,
+          "shape": "circle",
+          "target": "{last}",
+          "label": "then",
+          "from": "last",
+          "seconds": 4
+        },
+        {
+          "bullet": 3,
+          "shape": "circle",
+          "target": "Ring {first}",
+          "label": "ring of free masses",
+          "seconds": 7
         }
       ]
     },
     {
-      "title": "Inside a detector",
+      "title": "A detector hears it",
       "shortTitle": "Detector",
+      "view": "Detector",
       "bullets": [
-        "A laser beam is split in two. Each half goes down one arm to a mirror and back.",
-        "The mirrors hang from wires, so they are free to move along the arm.",
-        "The wave makes one arm longer and the other shorter, by much less than the size of a proton.",
-        "The two beams meet again at the photodetector. When the arms are equal it is dark there; the wave makes the light flicker."
+        "A laser beam is split in two. Each half goes down an arm to a mirror hung on wires, and back.",
+        "The wave makes one arm longer and the other shorter, by much less than the size of a proton (made larger here).",
+        "The two beams meet again at the photodetector. Dark while the arms are equal, it flickers with the wave."
+      ],
+      "at": [
+        "",
+        "coalescence",
+        "merger-4%"
       ],
       "file": "Packages/com.meiyasan.gwosc/Runtime/GwDetectors.cs",
       "code": "public float Response(Vector3 across, Vector3 upward)\n{\n    Vector3 x = ArmX, y = ArmY;\n    float xa = Vector3.Dot(x, across), xu = Vector3.Dot(x, upward), ya = Vector3.Dot(y, across), yu = Vector3.Dot(y, upward);\n    return 0.5f * (xa * xa - xu * xu - ya * ya + yu * yu);",
@@ -189,7 +180,7 @@
         {
           "component": "MergerDirector",
           "method": "loop",
-          "argument": "true"
+          "argument": "false"
         }
       ],
       "marks": [
@@ -197,71 +188,48 @@
           "bullet": 0,
           "shape": "circle",
           "target": "Beam splitter",
-          "label": "beam splitter"
+          "label": "beam splitter",
+          "seconds": 5
+        },
+        {
+          "bullet": 0,
+          "shape": "circle",
+          "target": "Test mass X",
+          "label": "mirror",
+          "from": "start+12%",
+          "seconds": 5
         },
         {
           "bullet": 1,
           "shape": "circle",
-          "target": "Test mass X",
-          "label": "mirror"
+          "target": "Test mass Y",
+          "label": "mirror",
+          "seconds": 6
         },
         {
-          "bullet": 3,
+          "bullet": 2,
           "shape": "circle",
           "target": "Photodetector",
-          "label": "photodetector"
+          "label": "photodetector",
+          "seconds": 7
         }
       ]
     },
     {
-      "title": "Frequency against time",
-      "shortTitle": "Q-scan",
-      "bullets": [
-        "The Q-transform shows the strip as frequency (up) against time. The chirp climbs to the merger.",
-        "Q says how many cycles each tile of the picture holds. The picture uses the Q from 4 to 64 that shows the most of the signal.",
-        "The buttons Strain and Q-transform over the strip change between the two pictures."
-      ],
-      "file": "Packages/com.meiyasan.gwosc/Runtime/QTransform.cs",
-      "code": "public static double BestQ(Func<double, double> signal, double from, double to, double high, Func<double, double> lowFor)\n{\n    const int times = 96, frequencies = 36;\n    double best = Qs[2], most = -1.0;",
-      "actions": [
-        {
-          "component": "MergerDirector",
-          "method": "stage",
-          "argument": "Detector"
-        },
-        {
-          "component": "MergerHud",
-          "method": "showQ",
-          "argument": "true"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "autoAdvance",
-          "argument": "false"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "loop",
-          "argument": "true"
-        }
-      ],
-      "marks": [
-        {
-          "bullet": 0,
-          "shape": "box",
-          "target": "hud:spectro",
-          "label": "Q-transform"
-        }
-      ]
-    },
-    {
-      "title": "The tones of the new black hole",
+      "title": "The new black hole rings",
       "shortTitle": "Tones",
+      "view": "Tones",
       "bullets": [
-        "After the merger the new black hole rings like a bell. Its wave is a sum of tones, each dying away.",
-        "A tone is named by three numbers (l, m, n). (2,2,0) is the fundamental; (2,2,1) is its first overtone, which dies away faster.",
-        "The frequency and decay time of each tone depend only on the mass and the spin of the black hole.",
-        "Read the row as a sum: the full wave = the first tone + the second + ... Add or take out tones in the side menu."
+        "Before the merger there are no tones: the wave is the chirp of the orbit.",
+        "After it, the new black hole rings like a bell. Its wave is a sum of tones, each dying away.",
+        "(2,2,0) is the fundamental. (2,2,1), its first overtone, dies away faster.",
+        "The pitch and the decay of each tone depend only on the mass and the spin of the new black hole."
+      ],
+      "at": [
+        "",
+        "merger",
+        "",
+        ""
       ],
       "file": "Packages/com.meiyasan.gwosc/Runtime/GwBinary.cs",
       "code": "public GwTone Tone(int l, int m, int n)\n{\n    var (omega, q) = ToneFit(l, m, n, FinalSpin);\n    double f = omega / (2.0 * Math.PI * FinalMass * SunSeconds);\n    return new GwTone(l, m, n, f, q / (Math.PI * f));",
@@ -284,80 +252,32 @@
         {
           "component": "MergerDirector",
           "method": "loop",
-          "argument": "true"
+          "argument": "false"
         }
       ],
       "marks": [
         {
           "bullet": 1,
+          "shape": "box",
+          "target": "hud:plots",
+          "label": "the full wave and its tones",
+          "seconds": 6
+        },
+        {
+          "bullet": 2,
           "shape": "circle",
           "target": "Tone (2,2,0)",
-          "label": "fundamental"
-        }
-      ]
-    },
-    {
-      "title": "All the tones on one sheet",
-      "shortTitle": "Overlaid",
-      "bullets": [
-        "The compact view lays the grid of each tone over the grid of the full wave, in its colour.",
-        "The spiral of a tone has m arms: (4,4,0) has four, (2,2,0) two. The overtones fade first.",
-        "In a row and Overlaid, in the side menu, change between the two views."
-      ],
-      "file": "Packages/com.meiyasan.gwosc/Runtime/GwBinary.cs",
-      "code": "double x = 1.0 - Math.Clamp(spin, 0.0, 0.99);\nreturn (c[0] + c[1] * Math.Pow(x, c[2]), c[3] + c[4] * Math.Pow(x, c[5]));",
-      "actions": [
-        {
-          "component": "MergerDirector",
-          "method": "stage",
-          "argument": "Tones"
+          "label": "fundamental",
+          "seconds": 5
         },
         {
-          "component": "MergerDirector",
-          "method": "tonesOverlaid",
-          "argument": "true"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "autoAdvance",
-          "argument": "false"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "loop",
-          "argument": "true"
-        }
-      ]
-    },
-    {
-      "title": "Round and round",
-      "shortTitle": "Story",
-      "bullets": [
-        "The story plays the four views in turn: the merger, the Earth, the interferometer and the tones. Then it starts again.",
-        "The bar at the top right: step back, play or pause, step on. Space plays or pauses; with Learn closed, the arrows go to the next or the last view.",
-        "Up and down arrows go to another event. Any event of the GWOSC catalogue can be fetched in the side menu.",
-        "Close Learn (the book) to find the scene as you left it."
-      ],
-      "file": "Packages/com.meiyasan.gwosc/Runtime/MergerDirector.cs",
-      "code": "public void Next() => View(stage == MergerStage.Tones ? MergerStage.Source : stage + 1);",
-      "actions": [
-        {
-          "component": "MergerDirector",
-          "method": "stage",
-          "argument": "Source"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "autoAdvance",
-          "argument": "true"
-        },
-        {
-          "component": "MergerDirector",
-          "method": "loop",
-          "argument": "false"
+          "bullet": 2,
+          "shape": "circle",
+          "target": "Tone (2,2,1)",
+          "label": "overtone",
+          "seconds": 5
         }
       ]
     }
-  ],
-  "keepPanels": false
+  ]
 }

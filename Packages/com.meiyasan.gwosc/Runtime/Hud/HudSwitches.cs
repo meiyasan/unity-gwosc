@@ -1,4 +1,4 @@
-// Generated from Forge Toolkit 0.6.0 (Runtime/Hud/HudSwitches.cs): do not edit.
+// Generated from Forge Toolkit 0.7.0 (Runtime/Hud/HudSwitches.cs): do not edit.
 // This plugin's own copy, so it needs no toolkit. Change the toolkit's file, then decouple again.
 using System;
 using System.Collections.Generic;

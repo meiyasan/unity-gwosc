@@ -1,4 +1,4 @@
-// Generated from Forge Toolkit 0.6.0 (Runtime/Hud/HudPlayerBar.cs): do not edit.
+// Generated from Forge Toolkit 0.7.0 (Runtime/Hud/HudPlayerBar.cs): do not edit.
 // This plugin's own copy, so it needs no toolkit. Change the toolkit's file, then decouple again.
 using System;
 using System.Collections.Generic;
@@ -19,6 +19,10 @@ namespace Gwosc
         bool CanStepBack { get; }
         /// <summary>One step on (1) or back (-1), as large as the game finds useful to look at.</summary>
         void Step(int direction);
+        /// <summary>What a step back (-1) or on (1) does, as the bar's button says it ("The view before"); null: a
+        /// step of the game's time ("Step back", "Step on"). A game whose steps go from scene to scene says so here,
+        /// its own player keeping the steps of its time.</summary>
+        string StepTip(int direction) => null;
     }
 
     /// <summary>
@@ -259,6 +263,7 @@ namespace Gwosc
             {
                 strip.style.display = showBar ? DisplayStyle.Flex : DisplayStyle.None;
                 strip.Refresh();
+                strip.StepTips(transport?.StepTip(-1), transport?.StepTip(1));
                 best.style.display = view != null ? DisplayStyle.Flex : DisplayStyle.None;
                 // Learn: shown where the scene has a tour; lit while the tour is shown (Outreach shows it too).
                 var tour = HudLearn.Current;

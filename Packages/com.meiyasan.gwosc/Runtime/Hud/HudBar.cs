@@ -1,4 +1,4 @@
-// Generated from Forge Toolkit 0.6.0 (Runtime/Hud/HudBar.cs): do not edit.
+// Generated from Forge Toolkit 0.7.0 (Runtime/Hud/HudBar.cs): do not edit.
 // This plugin's own copy, so it needs no toolkit. Change the toolkit's file, then decouple again.
 using System;
 using UnityEngine;
@@ -116,6 +116,14 @@ namespace Gwosc
             b.style.backgroundColor = idle;
             if (panels != null) Insert(IndexOf(panels), b); else Add(b);
             return b;
+        }
+
+        /// <summary>What the step buttons say they do (null: "Step back", "Step on").</summary>
+        public void StepTips(string back, string on)
+        {
+            back ??= "Step back"; on ??= "Step on";
+            if (this.back != null && this.back.tooltip != back) this.back.tooltip = back;
+            if (this.on != null && this.on.tooltip != on) this.on.tooltip = on;
         }
 
         /// <summary>Lights a button of the bar (one put there by <see cref="Insert"/>), or not.</summary>

@@ -25,7 +25,8 @@ namespace Gwosc
         Camera cam;
         VisualElement screen, panel, plots, canvas;
         Label speed, time, caption, card, legend, fetchNote;
-        VisualElement bar; Button pause, loop, fast;
+        VisualElement bar; Button pause, loop, fast, names;
+        Toggle namesToggle;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
         VisualElement ifoBar, spectro; Texture2D spectroShown;
         VisualElement banner, bannerCells; Label bannerName, bannerWhen; string bannerShown = "";
@@ -38,7 +39,7 @@ namespace Gwosc
         bool sideShown = true;
         // (Under 380 the menu's rows were cut on the right: its buttons and lists do not wrap.)
         const float Margin = 18f, Gap = 72f, MinPanelWidth = 380f;
-        const string WidthKey = "Gwosc.Hud.PanelWidth", HeightKey = "Gwosc.Hud.PlotsHeight", LeftKey = "Gwosc.Hud.PlotsLeft", QKey = "Gwosc.Hud.ShowQ";
+        const string WidthKey = "Gwosc.Hud.PanelWidth", HeightKey = "Gwosc.Hud.PlotsHeight", LeftKey = "Gwosc.Hud.PlotsLeft", QKey = "Gwosc.Hud.ShowQ", NamesKey = "Gwosc.Hud.SceneNames";
         readonly List<Label> spectroLabels = new();
         Slider seek; Label seekValue;
         string barShown = "";
@@ -128,7 +129,7 @@ namespace Gwosc
             strainButton = Btn("Strain", false, () => ShowQ(false)); strainButton.tooltip = "Show the strain against time";
             qButton = Btn("Q-transform", false, () => ShowQ(true)); qButton.tooltip = "Show the Q-transform: frequency against time";
             which.Add(strainButton); which.Add(qButton);
-            try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); plotsLeft = PlayerPrefs.GetFloat(LeftKey, plotsLeft); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; } catch { }
+            try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); plotsLeft = PlayerPrefs.GetFloat(LeftKey, plotsLeft); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; if (Application.isPlaying) sceneNames = PlayerPrefs.GetInt(NamesKey, sceneNames ? 1 : 0) == 1; } catch { }
             bar = El("seg"); head.Add(bar);
             plots.Add(head);
             // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
@@ -254,9 +255,9 @@ namespace Gwosc
             cardToggle.AddToClassList("toggle");
             cardToggle.RegisterValueChangedCallback(e => eventCard = e.newValue);
             panel.Add(cardToggle);
-            var namesToggle = new Toggle("Show the names on the scene") { value = sceneNames };
+            namesToggle = new Toggle("Show the names on the scene") { value = sceneNames };
             namesToggle.AddToClassList("toggle");
-            namesToggle.RegisterValueChangedCallback(e => sceneNames = e.newValue);
+            namesToggle.RegisterValueChangedCallback(e => ShowNames(e.newValue));
             panel.Add(namesToggle);
             panel.Add(Lbl("SOUND", "section"));
             var live = new Toggle("Play the sound of the wave") { value = director.soundAsItPlays };
@@ -490,6 +491,10 @@ namespace Gwosc
                 Fill(p, c + new Vector2(0f, -0.8f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(0f, 0.8f) * u);
             });
             bar.Add(fast);
+            // The names on the scene, shown or put away (the side menu's switch, at hand on the strip: lit while
+            // shown; the strip stays while Learn is open, the side menu does not).
+            names = Icon("Names on the scene: show or hide them", () => ShowNames(!sceneNames), (p, c, u) => Tag(p, c, u));
+            bar.Add(names);
             bar.Add(Icon("Play the sound of the full wave at real speed", () => director.Hear(), (p, c, u) =>
             {
                 Speaker(p, c, u);
@@ -506,6 +511,25 @@ namespace Gwosc
                     p.Stroke();
                 }));
             barShown = "";
+        }
+
+        /// <summary>The names on the scene shown or put away (kept for the next time).</summary>
+        public void ShowNames(bool on)
+        {
+            sceneNames = on;
+            namesToggle?.SetValueWithoutNotify(on);
+            names?.EnableInClassList("on", on);
+            if (Application.isPlaying) try { PlayerPrefs.SetInt(NamesKey, on ? 1 : 0); } catch { }
+        }
+
+        // A name tag: a card with its corner cut to a point, the hole of its string there, and a line written on it.
+        static void Tag(HudPen p, Vector2 c, float u)
+        {
+            p.BeginPath();
+            p.MoveTo(c + new Vector2(-1f, -0.62f) * u); p.LineTo(c + new Vector2(0.45f, -0.62f) * u); p.LineTo(c + new Vector2(1.05f, 0f) * u);
+            p.LineTo(c + new Vector2(0.45f, 0.62f) * u); p.LineTo(c + new Vector2(-1f, 0.62f) * u); p.ClosePath(); p.Stroke();
+            p.BeginPath(); p.Arc(c + new Vector2(0.5f, 0f) * u, 0.14f * u, 0f, 360f); p.Fill();
+            p.BeginPath(); p.MoveTo(c + new Vector2(-0.68f, 0f) * u); p.LineTo(c + new Vector2(0.12f, 0f) * u); p.Stroke();
         }
 
         // A button drawn, not written: its picture in the button's ink (dark on the lit Next), in a square about its middle.
@@ -597,7 +621,7 @@ namespace Gwosc
             return body + away * (radius + 10f + half);
         }
         Label zeroNote;
-        readonly List<Rect> placed = new();
+        readonly List<Rect> placed = new(), covers = new();
 
         /// <summary>Where a name of a width and height, hung by the middle of its foot at <paramref name="at"/>,
         /// covers none of those already placed: moved up over each it would cover, 4 apart.</summary>
@@ -786,6 +810,26 @@ namespace Gwosc
             }
         }
 
+        /// <summary>The strip's span between two times of its top row's clock (its own ends past them: infinities
+        /// for its start and its end), on the screen in the panel's coordinates; null while the strip is not shown.
+        /// A span too narrow to see is widened to 6 points about its middle.</summary>
+        public Rect? StripSpan(double from, double until)
+        {
+            if (canvas?.panel == null || director == null || director.Rows.Count == 0 || plots.resolvedStyle.display == DisplayStyle.None) return null;
+            var r = canvas.worldBound;
+            var row = director.Rows[0];
+            float span = row.xMax - row.xMin;
+            if (float.IsNaN(r.width) || r.width <= 0f || span <= 0f) return null;
+            // (As Draw lays the rows out: one under another, 10 apart.)
+            int n = director.Rows.Count;
+            float h = (r.height - 10f * (n - 1)) / n;
+            float X(double t) => (float)((Math.Clamp(t, row.xMin, row.xMax) - row.xMin) / span) * r.width;
+            float x0 = X(from), x1 = X(until);
+            if (x1 < x0) (x0, x1) = (x1, x0);
+            if (x1 - x0 < 6f) { float c = 0.5f * (x0 + x1); x0 = c - 3f; x1 = c + 3f; }
+            return new Rect(r.x + x0, r.y, x1 - x0, h);
+        }
+
         // (The strips are titled by their recording alone: the event is named by the banner, or by the side menu.)
         static string Headed(string title) => title;
 
@@ -844,12 +888,13 @@ namespace Gwosc
         {
             if (director == null || screen == null) return;
             if (shown != Key()) { yaw = pitch = 0f; zoom = 1f; slide = Vector3.zero; Build(); }
-            string barNow = $"{director.playing}/{director.Finished}/{director.loop}/{director.evenPace}";
+            string barNow = $"{director.playing}/{director.Finished}/{director.loop}/{director.evenPace}/{sceneNames}";
             if (barNow != barShown)
             {
                 barShown = barNow;
                 loop.EnableInClassList("on", director.loop);
                 fast?.EnableInClassList("on", director.evenPace);
+                names?.EnableInClassList("on", sceneNames);
                 pause.MarkDirtyRepaint(); loop.MarkDirtyRepaint();
             }
             if (Application.isPlaying)
@@ -910,10 +955,16 @@ namespace Gwosc
             var rot = Quaternion.Euler(shownPitch, shownYaw, 0f);
             // (The plots cover the bottom and the panel the left: the view's centre is drawn a little up and right of the screen's.)
             float distance = director.ViewDistance * zoom;
-            Vector3 centre = director.transform.TransformPoint(director.ViewTarget) + slide - rot * Vector3.right * (distance * 0.1f * SimHudBar.Aside) - rot * Vector3.up * (distance * 0.12f);
+            // (Learn's panel open at the left: the view stands aside for it as for the side menu, eased.)
+            var tour = MergerTour.Current;
+            tourAside = Mathf.MoveTowards(tourAside, tour != null && tour.Learning && tour.panelOpen ? 1f : 0f, Time.unscaledDeltaTime * 2.5f);
+            float aside = Mathf.Max(SimHudBar.Aside, Mathf.SmoothStep(0f, 1f, tourAside));
+            Vector3 centre = director.transform.TransformPoint(director.ViewTarget) + slide - rot * Vector3.right * (distance * 0.1f * aside) - rot * Vector3.up * (distance * 0.12f);
             cam.transform.SetPositionAndRotation(centre - rot * Vector3.forward * distance, rot);
             placeTags = true;
         }
+
+        float tourAside;
 
         // The names are placed after every Update of the frame: placed in this one's, they were where the bodies were
         // a frame before whenever the director moved them after it, and bounced about a turning pair.
@@ -931,6 +982,12 @@ namespace Gwosc
             var root = GetComponent<UIDocument>().rootVisualElement;
             int used = 0;
             placed.Clear();
+            // (Learn's panel and timeline: a name they would cover in part is not shown, rather than cut by their edge.)
+            covers.Clear();
+            var tour = MergerTour.Current;
+            if (tour != null && tour.Learning)
+                foreach (var part in new[] { tour.Panel, tour.Timeline })
+                    if (part?.panel == root?.panel && part != null && !float.IsNaN(part.worldBound.width)) covers.Add(part.worldBound);
             if (place && sceneNames && root?.panel != null)
             {
                 // The pair's two names: each beside its own body, on the side away from the other, so they go
@@ -966,6 +1023,8 @@ namespace Gwosc
                         tag.style.translate = new Translate(Length.Percent(-50f), Length.Percent(-100f));
                     }
                     tag.style.left = p.x; tag.style.top = p.y;
+                    var box = pair ? new Rect(p.x - w * 0.5f, p.y - h * 0.5f, w, h) : new Rect(p.x - w * 0.5f, p.y - h, w, h);
+                    if (covers.Exists(c => c.Overlaps(box))) { used--; continue; }
                     tag.style.display = DisplayStyle.Flex;
                     if (tag.text != text) tag.text = text;
                     tag.style.color = colour; tag.style.opacity = colour.a;

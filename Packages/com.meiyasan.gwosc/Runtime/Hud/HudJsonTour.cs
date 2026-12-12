@@ -1,4 +1,4 @@
-// Generated from Forge Toolkit 0.6.0 (Runtime/Hud/HudJsonTour.cs): do not edit.
+// Generated from Forge Toolkit 0.7.0 (Runtime/Hud/HudJsonTour.cs): do not edit.
 // This plugin's own copy, so it needs no toolkit. Change the toolkit's file, then decouple again.
 using System;
 using System.Collections.Generic;
@@ -16,6 +16,11 @@ namespace Gwosc
         /// <summary>The scene's own pictures are in its HUD (a wave, a map): Learn hides only its controls (side
         /// panels, top bar, row of controls), not its other panels.</summary>
         public bool keepPanels;
+        /// <summary>The tour goes with the scene's clock (a component of the scene that is an <see cref="IHudClock"/>):
+        /// each step that names a view lasts as long as the view plays, its points and marks at the view's moments.</summary>
+        public bool followScene;
+        /// <summary>After its last step the tour starts again from its first, as the scene's story goes round.</summary>
+        public bool round;
     }
 
     /// <summary>One step: its name, its short name on the timeline, its points, the code it shows (lines of the
@@ -32,8 +37,13 @@ namespace Gwosc
         public TourAction[] actions = Array.Empty<TourAction>();
         /// <summary>What is drawn over the scene while each point is read.</summary>
         public TourMarkData[] marks = Array.Empty<TourMarkData>();
-        /// <summary>How long it lasts playing by itself (0: as long as its text takes to read).</summary>
+        /// <summary>How long it lasts playing by itself (0: as long as its text takes to read). Going with a view of
+        /// the scene: the least it lasts (the view is played again until then).</summary>
         public float seconds;
+        /// <summary>The scene's view it goes with, by the name the scene's clock gives it (with followScene).</summary>
+        public string view;
+        /// <summary>When each point begins to be read: a cue a point (see <see cref="TourStep.At"/>), "" for spread.</summary>
+        public string[] at = Array.Empty<string>();
     }
 
     /// <summary>A slider on a field or property of a component of the scene (found by its type's name), and a
@@ -52,7 +62,9 @@ namespace Gwosc
     /// "target", a GameObject of the scene by its name or path (framed by what it draws: its renderers, else its
     /// collider, else its place); "point" (and "to", for a line or an arrow's tail), world positions [x, y, z],
     /// "radius" a circle's in the world's units; "screen", a part of the screen [x, y, w, h] in parts of it (0 to 1,
-    /// from the left and the top), for what is drawn on the screen rather than in the world.
+    /// from the left and the top), for what is drawn on the screen rather than in the world. It shows from cue
+    /// "from" to cue "until" of its step's time (cues as a point's: <see cref="TourStep.At"/>; none: the whole
+    /// point), and for "seconds" at most (0: as long as that lasts): a moment rung while it is on the screen.
     /// </summary>
     [Serializable]
     public class TourMarkData
@@ -62,6 +74,8 @@ namespace Gwosc
         public float[] point, to, screen;
         public float radius;
         public bool solid;
+        public string from, until;
+        public float seconds;
     }
 
     /// <summary>A method of a component of the scene, called when the step opens (Play only), with no argument
@@ -94,6 +108,28 @@ namespace Gwosc
         /// <summary>Learn leaves the scene's panels shown (its pictures are in them), its controls hidden: the file's keepPanels.</summary>
         public override bool KeepsPanels { get { Load(); return file != null && file.keepPanels; } }
 
+        /// <summary>With the file's followScene: the scene's first component that is an <see cref="IHudClock"/>.</summary>
+        protected override IHudClock Clock
+        {
+            get
+            {
+                Load();
+                if (file == null || !file.followScene) return null;
+                if (clock as UnityEngine.Object == null && Time.realtimeSinceStartup - clockLooked > 1f)
+                {
+                    clockLooked = Time.realtimeSinceStartup; clock = null;
+                    foreach (var m in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None)) if (m is IHudClock c) { clock = c; break; }
+                    // (One made with DontSave, as a game may make its parts at run time: any of a loaded scene.)
+                    if (clock == null) foreach (var m in Resources.FindObjectsOfTypeAll<MonoBehaviour>()) if (m is IHudClock c && m.gameObject.scene.IsValid() && m.isActiveAndEnabled) { clock = c; break; }
+                }
+                return clock as UnityEngine.Object != null ? clock : null;
+            }
+        }
+        IHudClock clock; float clockLooked = -10f;
+
+        /// <summary>The file's round: after the last step, the first again.</summary>
+        protected override bool GoesRound { get { Load(); return file != null && file.round; } }
+
         /// <summary>The tour of the open scene, if it has one.</summary>
         public static HudJsonTour Current { get; private set; }
 
@@ -125,7 +161,7 @@ namespace Gwosc
         {
             if (read == script && file != null) return;
             read = script;
-            steps.Clear();
+            steps.Clear(); clock = null; clockLooked = -10f;
             try { file = script != null ? JsonUtility.FromJson<TourFile>(script.text) : null; }
             catch (Exception e) { Debug.LogWarning($"Tour: the tour {script.name} could not be read: {e.Message}"); file = null; }
             if (file?.steps == null || file.steps.Length == 0)
@@ -135,7 +171,7 @@ namespace Gwosc
             }
             foreach (var d in file.steps)
             {
-                var s = new TourStep(d.title, d.shortTitle, string.IsNullOrEmpty(d.code) ? null : d.code, d.bullets ?? Array.Empty<string>()) { Seconds = d.seconds };
+                var s = new TourStep(d.title, d.shortTitle, string.IsNullOrEmpty(d.code) ? null : d.code, d.bullets ?? Array.Empty<string>()) { Seconds = d.seconds, View = string.IsNullOrEmpty(d.view) ? null : d.view, At = d.at };
                 var sliders = new List<TourSlider>();
                 foreach (var sd in d.sliders ?? Array.Empty<TourSliderData>())
                 {
@@ -154,50 +190,85 @@ namespace Gwosc
 
         protected override void Marks(int step, int bullet, List<TourMark> into)
         {
-            if (!Learning || bullet < 0 || file?.steps == null || step >= file.steps.Length) return;
-            var cam = Camera.main;
-            foreach (var m in file.steps[step].marks ?? Array.Empty<TourMarkData>())
+            showing.Clear();
+            if (Learning && bullet >= 0 && file?.steps != null && step < file.steps.Length)
             {
-                if (m.bullet != bullet) continue;
-                var shape = (m.shape ?? "circle").ToLowerInvariant() switch
+                var cam = Camera.main;
+                foreach (var m in file.steps[step].marks ?? Array.Empty<TourMarkData>())
                 {
-                    "box" => TourMarkShape.Box, "arrow" => TourMarkShape.Arrow, "line" => TourMarkShape.Line, _ => TourMarkShape.Circle,
-                };
-                Rect? area = null;
-                if (m.screen is { Length: 4 }) area = new Rect(ToScreen(new Vector2(m.screen[0], m.screen[1])), ToScreen(new Vector2(m.screen[2], m.screen[3])));
-                else if (!string.IsNullOrEmpty(m.target)) area = Framed(m.target, cam);
-                else if (m.point is { Length: 3 } && cam != null)
-                {
-                    var w = new Vector3(m.point[0], m.point[1], m.point[2]);
-                    var c = ToScreen(cam, w);
-                    if (c == null) continue;
-                    float r = 18f;
-                    if (m.radius > 0f && ToScreen(cam, w + cam.transform.right * m.radius) is { } edge) r = (edge - c.Value).magnitude;
-                    area = new Rect(c.Value - Vector2.one * r, Vector2.one * r * 2f);
+                    if (m == null || m.bullet != bullet || !Timed(m)) continue;
+                    var shape = (m.shape ?? "circle").ToLowerInvariant() switch
+                    {
+                        "box" => TourMarkShape.Box, "arrow" => TourMarkShape.Arrow, "line" => TourMarkShape.Line, _ => TourMarkShape.Circle,
+                    };
+                    if (!Area(m, cam, out var a)) continue;
+                    var mark = new TourMark { Shape = shape, Dashed = !m.solid, Label = m.label };
+                    switch (shape)
+                    {
+                        case TourMarkShape.Circle: mark.A = a.center; mark.Radius = Mathf.Max(14f, a.size.magnitude * 0.5f + 6f); break;
+                        case TourMarkShape.Box: mark.A = a.min - Vector2.one * 6f; mark.B = a.max + Vector2.one * 6f; break;
+                        default:
+                            // A line from its point to "to"; an arrow from "to" (or from up and to the left) to the edge of the thing.
+                            Vector2? from = null;
+                            if (m.to is { Length: 3 } && cam != null) from = ToScreen(cam, new Vector3(m.to[0], m.to[1], m.to[2]));
+                            if (shape == TourMarkShape.Line) { mark.A = a.center; mark.B = from ?? a.center + new Vector2(120f, 0f); }
+                            else
+                            {
+                                var tail = from ?? a.center + new Vector2(-110f, -90f);
+                                var dir = (a.center - tail).normalized;
+                                mark.A = tail;
+                                mark.B = a.center - dir * Mathf.Min(a.width, a.height) * 0.5f;
+                            }
+                            break;
+                    }
+                    into.Add(mark);
                 }
-                if (area == null) continue;
-                var a = area.Value;
-                var mark = new TourMark { Shape = shape, Dashed = !m.solid, Label = m.label };
-                switch (shape)
-                {
-                    case TourMarkShape.Circle: mark.A = a.center; mark.Radius = Mathf.Max(14f, a.size.magnitude * 0.5f + 6f); break;
-                    case TourMarkShape.Box: mark.A = a.min - Vector2.one * 6f; mark.B = a.max + Vector2.one * 6f; break;
-                    default:
-                        // A line from its point to "to"; an arrow from "to" (or from up and to the left) to the edge of the thing.
-                        Vector2? from = null;
-                        if (m.to is { Length: 3 } && cam != null) from = ToScreen(cam, new Vector3(m.to[0], m.to[1], m.to[2]));
-                        if (shape == TourMarkShape.Line) { mark.A = a.center; mark.B = from ?? a.center + new Vector2(120f, 0f); }
-                        else
-                        {
-                            var tail = from ?? a.center + new Vector2(-110f, -90f);
-                            var dir = (a.center - tail).normalized;
-                            mark.A = tail;
-                            mark.B = a.center - dir * Mathf.Min(a.width, a.height) * 0.5f;
-                        }
-                        break;
-                }
-                into.Add(mark);
             }
+            // (A mark not shown this time is forgotten: shown again later, it has its seconds again.)
+            if (since.Count > showing.Count) { forgotten.Clear(); foreach (var k in since.Keys) if (!showing.Contains(k)) forgotten.Add(k); foreach (var k in forgotten) since.Remove(k); }
+        }
+
+        readonly Dictionary<TourMarkData, float> since = new();
+        readonly HashSet<TourMarkData> showing = new();
+        readonly List<TourMarkData> forgotten = new();
+
+        /// <summary>Whether a mark of the point being read shows now: from its cue "from" to its cue "until" (as far
+        /// through the step's time, or the scene's view), and for its "seconds" at most since it began to show (the
+        /// tour's time: standing still while it is paused).</summary>
+        protected bool Timed(TourMarkData m)
+        {
+            float part = StepPart;
+            if (Cue(m.from, out float a) && part < a) return false;
+            if (Cue(m.until, out float b) && part > b) return false;
+            showing.Add(m);
+            if (m.seconds <= 0f) return true;
+            if (!since.TryGetValue(m, out float t)) since[m] = t = TourTime;
+            return TourTime - t < m.seconds;
+        }
+
+        /// <summary>
+        /// The part of the screen a mark is put on, in the tour's coordinates: its "screen" part, its "target"
+        /// GameObject as drawn, or its "point" with its "radius" (false: none of them is on the screen now). A tour
+        /// with targets of its own (a part of its game's HUD) finds them here and leaves the others to this.
+        /// </summary>
+        protected virtual bool Area(TourMarkData m, Camera cam, out Rect area)
+        {
+            area = default;
+            Rect? found = null;
+            if (m.screen is { Length: 4 }) found = new Rect(ToScreen(new Vector2(m.screen[0], m.screen[1])), ToScreen(new Vector2(m.screen[2], m.screen[3])));
+            else if (!string.IsNullOrEmpty(m.target)) found = Framed(m.target, cam);
+            else if (m.point is { Length: 3 } && cam != null)
+            {
+                var w = new Vector3(m.point[0], m.point[1], m.point[2]);
+                var c = ToScreen(cam, w);
+                if (c == null) return false;
+                float r = 18f;
+                if (m.radius > 0f && ToScreen(cam, w + cam.transform.right * m.radius) is { } edge) r = (edge - c.Value).magnitude;
+                found = new Rect(c.Value - Vector2.one * r, Vector2.one * r * 2f);
+            }
+            if (found == null) return false;
+            area = found.Value;
+            return true;
         }
 
         // What a GameObject of the scene draws, on the screen: its renderers' bounds, else its collider's, else its place.

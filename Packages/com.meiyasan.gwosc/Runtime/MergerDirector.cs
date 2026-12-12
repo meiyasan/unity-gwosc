@@ -81,23 +81,155 @@ namespace Gwosc
     /// the camera are <see cref="MergerHud"/>'s; everything drawn here is made by the component and not saved.
     /// </summary>
     [ExecuteAlways, DisallowMultipleComponent]
-    public class MergerDirector : MonoBehaviour, ISimTransport
+    public class MergerDirector : MonoBehaviour, ISimTransport, IHudClock
     {
-        // The game's bar (SimHudBar): pause on the event's own clock, and steps both ways, each what a tenth of a
-        // second would show at the clock's speed there, so a step is as fine where the clock is slow; but never less
-        // than a 150th of the view (in its deep slow motion a step was a fraction of a millisecond: nothing moved,
-        // and the buttons seemed not to work).
+        // The game's bar (SimHudBar): pause on the event's own clock, and its back and on buttons go from view to view
+        // (the merger, the Earth, the interferometer, the tones, round and round); the strip's own player keeps the
+        // steps of the clock: back to the start of the view, repeat, full speed. (Both stepped the clock once: two
+        // sets of buttons doing the same thing, and no button for the next view.)
         bool IHudTransport.Playing { get => playing; set => playing = value; }
-        bool IHudTransport.CanStepBack => Binary != null && T > From;
-        void IHudTransport.Step(int direction)
+        bool IHudTransport.CanStepBack => true;
+        void IHudTransport.Step(int direction) { if (direction < 0) Previous(); else if (direction > 0) Next(); }
+        string IHudTransport.StepTip(int direction) => $"{(direction < 0 ? "The view before" : "The next view")}: {ViewName(direction < 0 ? (stage == MergerStage.Source ? MergerStage.Tones : stage - 1) : (stage == MergerStage.Tones ? MergerStage.Source : stage + 1))}";
+
+        /// <summary>A view's name as the side menu writes it.</summary>
+        public static string ViewName(MergerStage s) => s switch { MergerStage.Source => "Merger", MergerStage.Earth => "Earth", MergerStage.Detector => "Interferometer", _ => "Tones" };
+
+
+        // ---- The Learn tour's clock: the view as the viewer sees it go by ----------------------------------------------
+
+        // The tour goes with the views (IHudClock): the one shown, by its stage's name; how far through it the viewer
+        // is (the clock's seconds as they pass on the screen, so the slow merger takes its share); its moments by name;
+        // the clock put at a part of it. Over: at its end and waiting (neither Repeat nor Auto Advance on), for the
+        // tour to play it again or go on.
+        string IHudClock.View => stage.ToString();
+        float IHudClock.Part => Binary == null ? 0f : ViewedPart(System.Math.Min(T, To));
+        bool IHudClock.Over => Binary != null && Finished && !loop && !autoAdvance;
+        bool IHudClock.Moment(string name, out float part)
         {
-            if (Binary == null) return;
-            double span = 0.1 * System.Math.Max(1e-7, warp.speed.Evaluate((float)T)) * Mathf.Max(0.05f, pace);
-            span = System.Math.Max(span, (To - From) / StepsInView);
-            Seek(System.Math.Min(T, To) + direction * span);
+            part = 0f;
+            if (!MomentAt(name, out double t)) return false;
+            part = ViewedPart(t);
+            return true;
         }
-        /// <summary>The fewest steps of the game's bar a view takes from its start to its end.</summary>
-        public const double StepsInView = 150.0;
+        void IHudClock.Seek(float part) { if (Binary != null) Seek(TimeAtPart(part)); }
+
+        /// <summary>
+        /// A moment of the view shown, by its name, in its clock's seconds: "merger" (the wave's peak: at the source,
+        /// at the Earth's centre, at the observatory looked through), "coalescence" and "ringing" (where the strip
+        /// turns blue, then green), "touch" and "one" (the two bodies touching, then sunk into one), "first" and
+        /// "last" (the peak at the first and at the last observatory to hear it), or an observatory's code ("L1":
+        /// the peak there). False for any other name.
+        /// </summary>
+        public bool MomentAt(string name, out double t)
+        {
+            t = 0.0;
+            if (Binary == null || string.IsNullOrEmpty(name)) return false;
+            // (The Interferometer view's clock is the Earth's centre's: the peak reaches its observatory later.)
+            double late = stage == MergerStage.Detector && Arrival != null && detector < Arrival.Length ? Arrival[detector] : 0.0;
+            switch (name)
+            {
+                case "merger": t = late; return true;
+                case "coalescence": t = late + CoalescenceFrom; return true;
+                case "ringing": t = late + RingingFrom; return true;
+                case "touch": t = late + TouchTime; return true;
+                case "one": t = late + FusedTime; return true;
+                case "first": case "last":
+                    if (Arrival == null || Arrival.Length == 0) return false;
+                    t = Arrival[0];
+                    foreach (double a in Arrival) t = name == "first" ? System.Math.Min(t, a) : System.Math.Max(t, a);
+                    return true;
+            }
+            for (int i = 0; i < detectors.Count && Arrival != null && i < Arrival.Length; i++) if (detectors[i].Code == name) { t = Arrival[i]; return true; }
+            return false;
+        }
+
+        /// <summary>The code of the first (or last) observatory the wave reaches (null: none).</summary>
+        public string ArrivalCode(bool first)
+        {
+            if (Arrival == null || Arrival.Length == 0 || detectors.Count == 0) return null;
+            int k = 0;
+            for (int i = 1; i < Arrival.Length && i < detectors.Count; i++) if (first ? Arrival[i] < Arrival[k] : Arrival[i] > Arrival[k]) k = i;
+            return detectors[k].Code;
+        }
+
+        /// <summary>How far through the view a time of its clock is, 0 at <see cref="From"/>, 1 at <see cref="To"/>, in
+        /// the time the viewer sees pass: the clock's seconds over its speed (its curve, or Even speed).</summary>
+        public float ViewedPart(double t)
+        {
+            Viewed();
+            if (viewedTotal <= 0.0) return 0f;
+            return (float)System.Math.Clamp(ViewedTo(t) / viewedTotal, 0.0, 1.0);
+        }
+
+        /// <summary>The time of the clock at a part of the view as the viewer sees it go by (<see cref="ViewedPart"/> undone).</summary>
+        public double TimeAtPart(float part)
+        {
+            Viewed();
+            double want = System.Math.Clamp(part, 0f, 1f) * viewedTotal;
+            if (evenPace || viewedAt.Count < 2) return From + System.Math.Clamp(part, 0f, 1f) * (To - From);
+            int lo = 0, hi = viewedAt.Count - 1;
+            while (hi - lo > 1) { int mid = (lo + hi) / 2; if (viewedAt[mid].seen < want) lo = mid; else hi = mid; }
+            var (t0, w0) = viewedAt[lo]; var (t1, w1) = viewedAt[hi];
+            return w1 > w0 ? t0 + (t1 - t0) * (want - w0) / (w1 - w0) : t0;
+        }
+
+        // The seen seconds (at a pace of 1) from From to each of many times of the view: the integral of 1 / speed over
+        // the clock's curve, in small steps between its keys (the slow stretches are narrow: steps through the whole
+        // view at once missed them). Made again when the view, its curve or Even speed changes.
+        readonly List<(double t, double seen)> viewedAt = new();
+        double viewedTotal, viewedFrom = double.NaN, viewedTo = double.NaN, viewedSum;
+        AnimationCurve viewedCurve; bool viewedEven; float viewedSpeed;
+
+        double ViewedTo(double t)
+        {
+            if (evenPace) return (System.Math.Clamp(t, From, To) - From) / viewedSpeed;
+            if (viewedAt.Count < 2) return 0.0;
+            if (t <= viewedAt[0].t) return 0.0;
+            if (t >= viewedAt[^1].t) return viewedTotal;
+            int lo = 0, hi = viewedAt.Count - 1;
+            while (hi - lo > 1) { int mid = (lo + hi) / 2; if (viewedAt[mid].t < t) lo = mid; else hi = mid; }
+            var (t0, w0) = viewedAt[lo]; var (t1, w1) = viewedAt[hi];
+            return t1 > t0 ? w0 + (w1 - w0) * (t - t0) / (t1 - t0) : w0;
+        }
+
+        void Viewed()
+        {
+            var curve = warp.speed;
+            float even = evenPace ? EvenSpeed : 0f;
+            double sum = 0.0;
+            if (curve != null) for (int i = 0; i < curve.length; i++) { var k = curve[i]; sum += k.time * 7.0 + k.value * 13.0 + k.inTangent + k.outTangent; }
+            if (viewedFrom == From && viewedTo == To && viewedCurve == curve && viewedEven == evenPace && viewedSpeed == even && viewedSum == sum) return;
+            viewedFrom = From; viewedTo = To; viewedCurve = curve; viewedEven = evenPace; viewedSpeed = even; viewedSum = sum;
+            viewedAt.Clear(); viewedTotal = 0.0;
+            if (To <= From) return;
+            if (evenPace) { viewedTotal = (To - From) / Mathf.Max(1e-7f, even); return; }
+            var cuts = new List<double> { From };
+            if (curve != null) for (int i = 0; i < curve.length; i++) { double k = curve[i].time; if (k > From && k < To) cuts.Add(k); }
+            cuts.Add(To);
+            cuts.Sort();
+            double Slow(double at) => 1.0 / System.Math.Max(1e-7, curve != null ? curve.Evaluate((float)at) : 1f);
+            double seen = 0.0;
+            viewedAt.Add((From, 0.0));
+            const int steps = 32;
+            for (int c = 1; c < cuts.Count; c++)
+            {
+                double a = cuts[c - 1], b = cuts[c];
+                if (b <= a) continue;
+                double before = Slow(a);
+                for (int s = 1; s <= steps; s++)
+                {
+                    double t = a + (b - a) * s / steps, now = Slow(t);
+                    seen += 0.5 * (before + now) * (b - a) / steps;
+                    before = now;
+                    viewedAt.Add((t, seen));
+                }
+            }
+            viewedTotal = seen;
+        }
+
+        /// <summary>How long the view lasts on the screen, in seconds, at the pace set (the Earth view's opening card aside).</summary>
+        public float ViewSeconds { get { Viewed(); return (float)(viewedTotal / Mathf.Max(0.05f, pace)); } }
 
         public MergerEvent merger = MergerEvent.GW150914;
         public MergerStage stage = MergerStage.Source;

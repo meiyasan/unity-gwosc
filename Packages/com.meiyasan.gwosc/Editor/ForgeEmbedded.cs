@@ -6,9 +6,9 @@ namespace Gwosc.Editor
     public static class ForgeEmbedded
     {
         public const string Package = "com.meiyasan.gwosc";
-        public const string ToolkitVersion = "0.6.0";
+        public const string ToolkitVersion = "0.7.0";
         public const string Features = "playerbar";
-        public const string Stamp = "3cfe2cec293522838791e785ce2278fa";
+        public const string Stamp = "a76af904829e9cb9b9a17f7026db4d8c";
     }
 }
 #endif

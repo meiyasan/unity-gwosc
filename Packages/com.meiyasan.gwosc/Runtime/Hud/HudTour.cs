@@ -1,4 +1,4 @@
-// Generated from Forge Toolkit 0.6.0 (Runtime/Hud/HudTour.cs): do not edit.
+// Generated from Forge Toolkit 0.7.0 (Runtime/Hud/HudTour.cs): do not edit.
 // This plugin's own copy, so it needs no toolkit. Change the toolkit's file, then decouple again.
 using System;
 using System.Collections.Generic;
@@ -119,6 +119,14 @@ namespace Gwosc
         }
         /// <summary>Sliders under the step's text, to try what it says (none: empty).</summary>
         public TourSlider[] Sliders = Array.Empty<TourSlider>();
+        /// <summary>The scene's view this step goes with, by the name its clock gives it (<see cref="IHudClock.View"/>):
+        /// with a clock, the step lasts as long as that view plays and its points come with the view's moments.
+        /// None: the step keeps its own time.</summary>
+        public string View;
+        /// <summary>When each point begins to be read, one cue a point (none, or an empty one: spread evenly between
+        /// the cued points round it): "40%" of the step's time, or a moment of the scene's view by its name
+        /// ("merger"), give or take a part of it ("merger-5%"). See <see cref="HudTour.Cue"/>.</summary>
+        public string[] At;
 
         public TourStep(string title, string shortTitle, string code, params string[] bullets)
         {
@@ -147,6 +155,30 @@ namespace Gwosc
     /// </summary>
     public interface IHudGuide { }
 
+    /// <summary>
+    /// A scene that plays its views from their start to their end (a merger, then the wave at the Earth, ...), for a
+    /// tour to follow (<see cref="HudTour.Clock"/>): a step that names a view (<see cref="TourStep.View"/>) lasts as
+    /// long as the view plays, played again if it was over before the step's text could be read; its points are read
+    /// as the view comes to the moments they speak of, and its marks show while what they ring is on the screen. A
+    /// view the scene goes to by itself (its own back button) brings the tour to that view's step.
+    /// </summary>
+    public interface IHudClock
+    {
+        /// <summary>The view shown now, by the name the tour's steps give it.</summary>
+        string View { get; }
+        /// <summary>How far through the view the scene is: 0 at its start, 1 at its end, in the time the viewer sees
+        /// go by (where the scene slows down, so does this).</summary>
+        float Part { get; }
+        /// <summary>The view is at its end and waits: the scene neither plays it again nor goes on by itself (the
+        /// tour then plays it again or goes on to its next step).</summary>
+        bool Over { get; }
+        /// <summary>A moment of the view shown, by its name ("merger"), as a part of the view (0 to 1); false when
+        /// the view has none by that name.</summary>
+        bool Moment(string name, out float part);
+        /// <summary>The scene put at a part of its view (0 to 1).</summary>
+        void Seek(float part);
+    }
+
     /// <summary>The open scene's teaching, if it has one.</summary>
     public static class HudLearn
     {
@@ -162,9 +194,12 @@ namespace Gwosc
     /// and a timeline with every step, the one shown lit; each step sets the scene up (<see cref="Enter"/>) and may
     /// move it every frame (<see cref="Tick"/>, with the seconds since the step began). Back, play and on buttons
     /// lead the timeline (a game that has a bar of its own leaves them out: <see cref="OwnButtons"/>); play goes on
-    /// by itself, each step for its own time; a click on a step goes to it, and so do the arrow keys. Where the panel
-    /// and the timeline sit is the Inspector's (<see cref="ScreenPlace"/>). Drawn in UI Toolkit with its own styles:
-    /// no style sheet needed.
+    /// by itself, each step for its own time; a click on a step goes to it, and so do the arrow keys. A tour that
+    /// follows a scene's clock (<see cref="Clock"/>) goes with the scene's views instead: each step for as long as its
+    /// view plays, its points and marks at the view's moments. Where the panel and the timeline sit is the
+    /// Inspector's (<see cref="ScreenPlace"/>); they keep clear of each other and of what the scene's HUD keeps shown
+    /// (its <see cref="HudPlayerBar.KeepClass"/> parts, the player bar). Drawn in UI Toolkit with its own styles: no
+    /// style sheet needed.
     /// </summary>
     [RequireComponent(typeof(UIDocument)), ExecuteAlways]
     public abstract partial class HudTour : MonoBehaviour, IHudLearn
@@ -204,9 +239,15 @@ namespace Gwosc
         /// <summary>A tour drives the scene's own transport and view (false); a lesson that is the scene's transport
         /// and view itself says true, and the bar takes them only while it is shown.</summary>
         public virtual bool HoldsScene => false;
-        /// <summary>The tour has just been shown (behind Learn): it opens at its step. The scene's values it may set
-        /// can be noted here, to be put back in <see cref="LearnCloses"/>.</summary>
-        protected virtual void LearnOpens() => Go(at);
+        /// <summary>The tour has just been shown (behind Learn): it opens at its step (following a scene's clock, at
+        /// the step of the view the scene shows, which goes on where it is). The scene's values it may set can be
+        /// noted here, to be put back in <see cref="LearnCloses"/>.</summary>
+        protected virtual void LearnOpens()
+        {
+            var clock = Clock;
+            int here = clock != null ? StepOf(clock.View) : -1;
+            Go(here >= 0 ? here : at);
+        }
         /// <summary>The tour has just been hidden (behind Learn).</summary>
         protected virtual void LearnCloses() { }
         bool wasLearning;
@@ -224,10 +265,136 @@ namespace Gwosc
         /// tour's screen space: drawn over the scene with that point, gone with it (Play only).</summary>
         protected virtual void Marks(int step, int bullet, List<TourMark> into) { }
 
-        /// <summary>The point being read: each in its share of the step's time (Play only; -1 otherwise). A click on
-        /// a point takes the step's time to it.</summary>
-        public int CurrentBullet => Application.isPlaying && at < Shown.Count && Shown[at].Bullets.Length > 0
-            ? Mathf.Min(Shown[at].Bullets.Length - 1, (int)(Mathf.Clamp01(InStep / Shown[at].Duration) * Shown[at].Bullets.Length)) : -1;
+        /// <summary>The point being read: each from its cue (<see cref="TourStep.At"/>; none: in its share of the
+        /// step's time) to the next's (Play only; -1 otherwise). A click on a point takes the step's time to it.</summary>
+        public int CurrentBullet => Application.isPlaying && at < Shown.Count && Shown[at].Bullets.Length > 0 ? BulletAt(StepPart) : -1;
+
+        // The point read at a part of the step's time: the last whose start it has reached.
+        int BulletAt(float part)
+        {
+            var s = PointStarts;
+            int b = 0;
+            for (int i = 1; i < s.Count; i++) if (part >= s[i]) b = i;
+            return b;
+        }
+
+        // ---- A scene's clock, followed ------------------------------------------------------------------------------
+
+        /// <summary>The scene's clock the tour follows (none: each step keeps its own time). A step that names a view
+        /// (<see cref="TourStep.View"/>) goes with it; a step that names none keeps its own time.</summary>
+        protected virtual IHudClock Clock => null;
+        /// <summary>After its last step the tour starts again from its first, as the scene's story does (no: it stops
+        /// there, unless Outreach is on).</summary>
+        protected virtual bool GoesRound => false;
+
+        /// <summary>Whether the step shown goes with the scene's view (a clock, and a view named by the step).</summary>
+        public bool Follows => Learning && at < Shown.Count && !string.IsNullOrEmpty(Shown[at].View) && Clock != null;
+
+        /// <summary>The step that goes with a view of the scene (-1: none).</summary>
+        public int StepOf(string view)
+        {
+            if (string.IsNullOrEmpty(view)) return -1;
+            for (int i = 0; i < Shown.Count; i++) if (Shown[i].View == view) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// A cue of a step's time as a part of it (0 to 1): "40%"; "start" or "end"; a moment of the scene's view by
+        /// its name (<see cref="IHudClock.Moment"/>, with a clock); either given or taken a part of the step
+        /// ("merger-5%", "start+10%"). False for an empty cue, or a moment the scene does not have.
+        /// </summary>
+        public bool Cue(string cue, out float part) => Cue(cue, Clock, out part);
+
+        /// <summary>A cue read against <paramref name="clock"/> (null: percents, start and end only).</summary>
+        public static bool Cue(string cue, IHudClock clock, out float part)
+        {
+            part = 0f;
+            if (string.IsNullOrWhiteSpace(cue)) return false;
+            cue = cue.Trim();
+            float by = 0f;
+            // (An offset at the end: a sign, a number, a percent sign; the sign not the cue's first letter.)
+            if (cue.EndsWith("%"))
+            {
+                int sign = Mathf.Max(cue.LastIndexOf('+'), cue.LastIndexOf('-'));
+                string number = sign > 0 ? cue.Substring(sign, cue.Length - 1 - sign) : cue.Substring(0, cue.Length - 1);
+                if (!float.TryParse(number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float percent)) return false;
+                if (sign <= 0) { part = Mathf.Clamp01(percent / 100f); return true; }
+                by = percent / 100f;
+                cue = cue.Substring(0, sign).Trim();
+            }
+            if (cue == "start") part = 0f;
+            else if (cue == "end") part = 1f;
+            else if (clock == null || !clock.Moment(cue, out part)) return false;
+            part = Mathf.Clamp01(part + by);
+            return true;
+        }
+
+        readonly List<float> starts = new();
+        int startsFrame = -1, startsStep = -1;
+
+        /// <summary>Where each point of the step shown begins, as a part of the step (0 to 1, never falling): at its
+        /// cue, or spread evenly between the cued points round it (none cued: in equal shares). The first begins at
+        /// the start unless cued.</summary>
+        public IReadOnlyList<float> PointStarts
+        {
+            get
+            {
+                // (Worked out once a frame: the scene's moments move with its event and its pace.)
+                if (startsFrame == Time.frameCount && startsStep == at && Application.isPlaying) return starts;
+                startsFrame = Time.frameCount; startsStep = at;
+                starts.Clear();
+                var step = at < Shown.Count ? Shown[at] : null;
+                int n = step?.Bullets.Length ?? 0;
+                for (int i = 0; i < n; i++) starts.Add(step.At != null && i < step.At.Length && Cue(step.At[i], out float p) ? p : float.NaN);
+                if (n == 0) return starts;
+                if (float.IsNaN(starts[0])) starts[0] = 0f;
+                int last = 0;
+                for (int i = 1; i <= n; i++)
+                {
+                    if (i < n && float.IsNaN(starts[i])) continue;
+                    float a = starts[last], b = i < n ? starts[i] : 1f;
+                    for (int k = last + 1; k < i; k++) starts[k] = Mathf.Lerp(a, b, (k - last) / (float)(i - last));
+                    last = i;
+                }
+                for (int i = 1; i < n; i++) starts[i] = Mathf.Max(starts[i], starts[i - 1]);
+                return starts;
+            }
+        }
+
+        /// <summary>The step's time put at a part of it (0 to 1), the scene's view with it when the step follows it.</summary>
+        public void SeekPart(float part)
+        {
+            if (at >= Shown.Count) return;
+            part = Mathf.Clamp(part, 0f, 0.999f);
+            InStep = part * Shown[at].Duration;
+            if (Follows) Clock.Seek(part);
+        }
+
+        // Seconds the step shown has been read (its time not held), whatever the scene's clock did: a view over before
+        // that is played again. The furthest point read: those before it stay lit while the view plays again.
+        float readFor; int readUpTo = -1;
+        string clockView;
+        /// <summary>The tour's own seconds, standing still while it is held (a mark shown for a while counts them).</summary>
+        protected float TourTime { get; private set; }
+
+        // The step with the scene's view: a view the scene went to by itself brings its step; the step's time is where
+        // the view is; at the view's end the step goes on (its text read) or the view plays again.
+        void FollowClock()
+        {
+            var clock = Clock;
+            if (clock == null) { clockView = null; return; }
+            string view = clock.View;
+            if (view != clockView)
+            {
+                clockView = view;
+                if (at < Shown.Count && view != Shown[at].View) { int to = StepOf(view); if (to >= 0) Go(to); }
+            }
+            if (!Follows) return;
+            InStep = Mathf.Clamp(clock.Part, 0f, 0.999f) * Shown[at].Duration;
+            if (!playing || !clock.Over) return;
+            if (readFor < Shown[at].Duration) { clock.Seek(0f); return; }
+            if (Next(1) >= 0) Step(1); else if (outreach || GoesRound) Go(0); else Playing = false;
+        }
 
         /// <summary>A world point where the tour draws, through <paramref name="camera"/> (null: behind it).</summary>
         public Vector2? ToScreen(Camera camera, Vector3 world)
@@ -295,6 +462,8 @@ namespace Gwosc
         Label count, title, code;
         Button tab;
         VisualElement holder, controls;
+        // (The frames the panel and the timeline sit in: their padding keeps them clear of the scene's HUD.)
+        VisualElement panelFrame, timelineFrame;
         bool shownOpen = true;
 
         // The panel open, or slid off by its edge of the screen with its tab left showing (eased by a transition on
@@ -338,7 +507,7 @@ namespace Gwosc
         public void Go(int step)
         {
             at = Mathf.Clamp(step, 0, Shown.Count - 1);
-            InStep = 0f; held = false;
+            InStep = 0f; held = false; readFor = 0f; readUpTo = -1;
             entered = at;
             // (Behind Learn, the scene is the visitor's while the tour is hidden: set up only when it is shown.)
             if (Learning && Scene >= 0) Enter(Scene);
@@ -400,7 +569,7 @@ namespace Gwosc
             panel = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             panel.AddToClassList("hud-tour-panel");
             foreach (var c in ExtraClasses) panel.AddToClassList(c);
-            var panelFrame = ScreenPlaces.Frame(panelPlace, 18f);
+            panelFrame = ScreenPlaces.Frame(panelPlace, 18f);
             // (Clear of the timeline when both are along the same edge's side: the panel above or below it.)
             if (ScreenPlaces.Row(timelinePlace) == 2 && ScreenPlaces.Row(panelPlace) != 0) panelFrame.style.paddingBottom = 120f;
             if (ScreenPlaces.Row(timelinePlace) == 0 && ScreenPlaces.Row(panelPlace) != 2) panelFrame.style.paddingTop = 120f;
@@ -461,7 +630,8 @@ namespace Gwosc
             timeline = new VisualElement();
             timeline.AddToClassList("hud-tour-timeline");
             foreach (var c in ExtraClasses) timeline.AddToClassList(c);
-            var timelineFrame = ScreenPlaces.Frame(timelinePlace, 18f);
+            timelineFrame = ScreenPlaces.Frame(timelinePlace, 18f);
+            cleared.Clear();
             across = ScreenPlaces.Row(timelinePlace) != 1 || ScreenPlaces.Column(timelinePlace) == 1;
             var ts = timeline.style;
             ts.flexDirection = across ? FlexDirection.Row : FlexDirection.Column; ts.alignItems = Align.Center;
@@ -599,15 +769,16 @@ namespace Gwosc
             float part = m.width > 0f ? Mathf.Clamp01((x - m.xMin) / m.width) : 0f;
             if (to != at)
             {
-                at = to; entered = at;
+                at = to; entered = at; readFor = 0f; readUpTo = -1;
                 if (Learning && Scene >= 0) Enter(Scene);
                 Refresh();
             }
-            InStep = part * Shown[at].Duration * 0.999f;
+            SeekPart(part * 0.999f);
         }
 
-        /// <summary>The step's time put at <paramref name="seconds"/> (held within the step), as the cursor does.</summary>
-        public void Seek(float seconds) => InStep = Mathf.Clamp(seconds, 0f, Shown[at].Duration * 0.999f);
+        /// <summary>The step's time put at <paramref name="seconds"/> (held within the step), as the cursor does; the
+        /// scene's view with it when the step follows it.</summary>
+        public void Seek(float seconds) => SeekPart(Shown[at].Duration > 0f ? seconds / Shown[at].Duration : 0f);
 
         Button Small(string tip, Action click, Action<Painter2D, Rect> draw)
         {
@@ -660,10 +831,11 @@ namespace Gwosc
                 var text = new Label(line) { pickingMode = PickingMode.Ignore }; text.style.fontSize = 19; text.style.whiteSpace = WhiteSpace.Normal; text.style.flexShrink = 1; text.style.flexGrow = 1; text.style.color = Ink;
                 text.style.marginTop = 0; text.style.paddingTop = 0;
                 row.Add(slot); row.Add(text);
-                // A click on a bullet: the step's time back (or on) to where that bullet is read.
-                int which = bulletRows.Count, count = s.Bullets.Length;
+                // A click on a bullet: the step's time back (or on) to where that bullet is read (the scene's view
+                // with it, when the step follows it).
+                int which = bulletRows.Count;
                 row.pickingMode = PickingMode.Position;
-                row.RegisterCallback<PointerDownEvent>(e => { InStep = Shown[at].Duration * which / Mathf.Max(1, count) + 0.01f; e.StopPropagation(); });
+                row.RegisterCallback<PointerDownEvent>(e => { var p = PointStarts; if (which < p.Count) SeekPart(p[which] + 0.002f); e.StopPropagation(); });
                 bullets.Add(row);
                 row.style.transitionProperty = new List<StylePropertyName> { new("opacity") };
                 row.style.transitionDuration = new List<TimeValue> { new(0.5f, TimeUnit.Second) };
@@ -734,8 +906,9 @@ namespace Gwosc
             marking.Clear();
             if (Application.isPlaying) { if (Scene >= 0) Marks(Scene, OwnBullet, marking); AddEdits(marking); }
             markLayer.style.display = marking.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-            // Labels: one a mark that has one, beside it (set here, not while drawing).
+            // Labels: one a mark that has one, beside it (set here, not while drawing), none over another.
             int used = 0;
+            placedLabels.Clear();
             foreach (var m in marking)
             {
                 if (string.IsNullOrEmpty(m.Label)) continue;
@@ -752,6 +925,7 @@ namespace Gwosc
                 var size = markLayer.layout.size;
                 var box = label.MeasureTextSize(m.Label, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined) + new Vector2(16f, 6f);
                 var at2 = LabelPlace(m, box, size);
+                placedLabels.Add(new Rect(at2, box));
                 label.style.left = at2.x; label.style.top = at2.y;
             }
             for (int i = used; i < markLabels.Count; i++) markLabels[i].style.display = DisplayStyle.None;
@@ -759,11 +933,14 @@ namespace Gwosc
         }
 
 
+        readonly List<Rect> placedLabels = new();
+
         /// <summary>Where a mark's label goes: beside the mark, at the first of a few places that no UI covers (the
-        /// tour's panel, its timeline, a game's bar: any picked part of any UI document), kept on the screen.</summary>
+        /// tour's panel, its timeline, a game's bar: any picked part of any UI document) nor another mark's label,
+        /// on the screen (a ring larger than the screen: round its edge where it crosses the screen, or inside it).</summary>
         Vector2 LabelPlace(TourMark m, Vector2 box, Vector2 size)
         {
-            var places = new List<Vector2>(6);
+            var places = new List<Vector2>(16);
             if (m.Shape == TourMarkShape.Circle)
             {
                 float r = m.Radius * 0.75f;
@@ -771,6 +948,15 @@ namespace Gwosc
                 places.Add(m.A + new Vector2(r + 6f, r));                // below right
                 places.Add(m.A + new Vector2(-r - 6f - box.x, -r - 22f)); // above left
                 places.Add(m.A + new Vector2(-r - 6f - box.x, r));       // below left
+                // (Then round its edge, a twelfth of a turn apart, and inside it near its middle.)
+                for (int i = 0; i < 12; i++)
+                {
+                    float a = (i * 30f - 60f) * Mathf.Deg2Rad;
+                    var edge = m.A + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * (m.Radius + 8f);
+                    places.Add(edge - new Vector2(Mathf.Cos(a) < 0f ? box.x : 0f, Mathf.Sin(a) < 0f ? box.y : 0f));
+                }
+                places.Add(m.A + new Vector2(-box.x * 0.5f, -m.Radius * 0.5f));
+                places.Add(m.A + new Vector2(-box.x * 0.5f, m.Radius * 0.5f - box.y));
             }
             else if (m.Shape == TourMarkShape.Box)
             {
@@ -794,6 +980,10 @@ namespace Gwosc
             float k = size.x > 0f ? Screen.width / size.x : 1f;
             bool Free(Vector2 a)
             {
+                var mine = new Rect(a, box);
+                foreach (var other in placedLabels) if (other.Overlaps(mine)) return false;
+                // (Wholly on the screen: a place Keep had to pull in is not beside the mark any more.)
+                if (size.x > 0f && (a.x < 6f - 0.5f || a.y < 6f - 0.5f || a.x + box.x > size.x - 6f + 0.5f || a.y + box.y > size.y - 6f + 0.5f)) return false;
                 for (int i = 0; i < 9; i++)
                 {
                     var q = a + new Vector2(box.x * (i % 3) * 0.5f, box.y * (i / 3) * 0.5f);
@@ -801,6 +991,7 @@ namespace Gwosc
                 }
                 return true;
             }
+            foreach (var p in places) if (Free(p)) return p;
             foreach (var p in places) { var a = Keep(p); if (Free(a)) return a; }
             return Keep(places[0]);
         }
@@ -867,6 +1058,114 @@ namespace Gwosc
             p.Stroke();
         }
 
+        // ---- Clear of the scene's HUD ------------------------------------------------------------------------------
+
+        // The panel and the timeline keep clear of what the scene's HUD keeps shown while the tour is (its parts marked
+        // KeepClass: a wave's strip along the foot; the player bar with its axes) and of each other: the timeline stands
+        // beside what is along its edge where it would reach; the panel starts under what is above it across its
+        // column (the timeline, the bar) and ends over what is below (the strip), scrolling when that leaves it short.
+        // Looked at a few times a second; a padding set only when it moved.
+        readonly Dictionary<(VisualElement, int), float> cleared = new();
+        readonly List<Rect> kept = new();
+        float clearedAt = -10f;
+        const float ClearMargin = 18f, ClearGap = 10f;
+
+        void KeepClear()
+        {
+            if (panelFrame?.panel == null || timelineFrame?.panel == null || Time.unscaledTime - clearedAt < 0.2f) return;
+            clearedAt = Time.unscaledTime;
+            var screen = panelFrame.worldBound;   // (the frames fill the screen)
+            if (float.IsNaN(screen.width) || screen.width <= 0f || screen.height <= 0f) return;
+            Kept(screen);
+            // The timeline, along the top or the foot: beside what stands on that edge where it would reach (no
+            // narrower than a third of the screen: what reaches further is covered rather).
+            float left = ClearMargin, right = ClearMargin;
+            int row = ScreenPlaces.Row(timelinePlace);
+            float high = timeline != null ? timeline.layout.height : 0f;
+            if (row != 1 && !float.IsNaN(high) && high > 0f)
+            {
+                float y0 = row == 0 ? screen.yMin + ClearMargin : screen.yMax - ClearMargin - high, y1 = y0 + high;
+                foreach (var r in kept)
+                {
+                    if (r.yMax < y0 || r.yMin > y1) continue;
+                    if (r.center.x >= screen.center.x) right = Mathf.Max(right, screen.xMax - r.xMin + ClearGap);
+                    else left = Mathf.Max(left, r.xMax - screen.xMin + ClearGap);
+                }
+                if (screen.width - left - right < screen.width / 3f) left = right = ClearMargin;
+            }
+            PadFrame(timelineFrame, 0, left); PadFrame(timelineFrame, 1, right);
+            // The panel: under what is above it across its column, over what is below (at least a third of the
+            // screen's height left to it: past that, it goes over what is below).
+            float top = ClearMargin, bottom = ClearMargin;
+            float wide = holder != null ? holder.layout.width : 0f;
+            if (float.IsNaN(wide) || wide <= 0f) wide = panelWidth + 30f;
+            int column = ScreenPlaces.Column(panelPlace);
+            float x0 = column == 0 ? screen.xMin + ClearMargin : column == 2 ? screen.xMax - ClearMargin - wide : screen.center.x - wide * 0.5f, x1 = x0 + wide;
+            if (timeline != null && timeline.panel != null) kept.Add(timeline.worldBound);
+            foreach (var r in kept)
+            {
+                if (r.xMax < x0 || r.xMin > x1 || r.width <= 0f) continue;
+                if (r.center.y < screen.center.y) top = Mathf.Max(top, r.yMax - screen.yMin + ClearGap);
+                else bottom = Mathf.Max(bottom, screen.yMax - r.yMin + ClearGap);
+            }
+            float least = screen.height / 3f;
+            if (screen.height - top - bottom < least) bottom = Mathf.Max(ClearMargin, screen.height - top - least);
+            PadFrame(panelFrame, 2, top); PadFrame(panelFrame, 3, bottom);
+        }
+
+        void PadFrame(VisualElement frame, int side, float value)
+        {
+            if (cleared.TryGetValue((frame, side), out float was) && Mathf.Abs(was - value) < 0.5f) return;
+            cleared[(frame, side)] = value;
+            var s = frame.style;
+            if (side == 0) s.paddingLeft = value; else if (side == 1) s.paddingRight = value; else if (side == 2) s.paddingTop = value; else s.paddingBottom = value;
+        }
+
+        // What the other UI documents keep shown, in the tour's coordinates: their KeepClass parts and the player bar
+        // (with what hangs under it, its axes), shown, and smaller than half the screen (not a frame round everything).
+        void Kept(Rect screen)
+        {
+            kept.Clear();
+            var mine = GetComponent<UIDocument>();
+            if (Time.unscaledTime - documentsAt > 1f || documents == null) { documents = FindObjectsByType<UIDocument>(FindObjectsSortMode.None); documentsAt = Time.unscaledTime; }
+            foreach (var d in documents)
+            {
+                var r = d != null && d != mine ? d.rootVisualElement : null;
+                if (r?.panel == null) continue;
+                foreach (string c in new[] { HudPlayerBar.KeepClass, HudPlayerBar.BarClass })
+                {
+                    r.Query(className: c).ForEach(e =>
+                    {
+                        var part = c == HudPlayerBar.BarClass && e.parent != null && e.parent != r ? e.parent : e;
+                        if (!ShownNow(part)) return;
+                        var b = Ours(part.worldBound, r);
+                        if (float.IsNaN(b.width) || b.width <= 0f || b.height <= 0f || b.width * b.height > 0.5f * screen.width * screen.height) return;
+                        kept.Add(b);
+                    });
+                }
+            }
+        }
+
+        static bool ShownNow(VisualElement e)
+        {
+            for (var x = e; x != null; x = x.parent)
+            {
+                var s = x.resolvedStyle;
+                if (s.display == DisplayStyle.None || s.visibility == Visibility.Hidden || s.opacity < 0.05f) return false;
+            }
+            return true;
+        }
+
+        // A rect of another document's panel in the tour's (the same panel: as it is; another: through the screen).
+        Rect Ours(Rect r, VisualElement theirs)
+        {
+            if (theirs.panel == panelFrame.panel || float.IsNaN(r.width)) return r;
+            float k = Screen.width / Mathf.Max(1f, theirs.panel.visualTree.worldBound.width);
+            var a = RuntimePanelUtils.ScreenToPanel(panelFrame.panel, r.min * k);
+            var b = RuntimePanelUtils.ScreenToPanel(panelFrame.panel, r.max * k);
+            return Rect.MinMaxRect(a.x, a.y, b.x, b.y);
+        }
+
         protected virtual void Update()
         {
             if (root == null) return;
@@ -882,7 +1181,7 @@ namespace Gwosc
             if (panel != null && shownOpen != panelOpen) ShowPanel();   // (the same)
             if (Application.isPlaying)
             {
-                if (!Held) InStep += Time.unscaledDeltaTime;
+                if (!Held) { float dt = Time.unscaledDeltaTime; InStep += dt; readFor += dt; TourTime += dt; }
                 Outreach();
 #if ENABLE_LEGACY_INPUT_MANAGER
                 if (Application.isFocused && !Typing)
@@ -891,10 +1190,13 @@ namespace Gwosc
                     if (Input.GetKeyDown(KeyCode.LeftArrow)) Step(-1);
                 }
 #endif
-                if (playing && InStep >= Shown[at].Duration)
+                // (With the scene's view, a step that names one; on its own time, one that does not.)
+                FollowClock();
+                if (!Follows && playing && InStep >= Shown[at].Duration)
                 {
-                    if (Next(1) >= 0) Step(1); else if (outreach) Go(0); else Playing = false;
+                    if (Next(1) >= 0) Step(1); else if (outreach || GoesRound) Go(0); else Playing = false;
                 }
+                KeepClear();
             }
             if (Application.isPlaying) Moves();
             if (Scene >= 0) Tick(Scene, InStep);
@@ -906,14 +1208,18 @@ namespace Gwosc
             {
                 // (Always in Play, by itself or the visitor's: the point being read leads, and its marks show.)
                 bool reading = Application.isPlaying;
-                int now = reading ? Mathf.Min(bulletRows.Count - 1, (int)(Mathf.Clamp01(InStep / Shown[at].Duration) * bulletRows.Count)) : -1;
+                int now = reading ? Mathf.Min(bulletRows.Count - 1, CurrentBullet) : -1;
+                // (Going with a scene's view, a point read stays lit while the view plays again from its start.)
+                bool follows = reading && Follows;
+                if (follows && now > readUpTo) readUpTo = now;
+                int lit = follows ? Mathf.Max(now, readUpTo) : now;
                 for (int i = 0; i < bulletRows.Count; i++)
                 {
                     var (row, dot) = bulletRows[i];
-                    float o = !reading ? 1f : i <= now ? 1f : 0.3f;
+                    float o = !reading ? 1f : i <= lit ? 1f : 0.3f;
                     if (!Mathf.Approximately(row.resolvedStyle.opacity, o)) row.style.opacity = o;
                     // (The dot: grey to come, the accent read, pulsing gently while it is read; in its slot, in place.)
-                    var colour = !reading || i <= now ? Accent : new Color(Muted.r, Muted.g, Muted.b, 0.55f);
+                    var colour = !reading || i <= lit ? Accent : new Color(Muted.r, Muted.g, Muted.b, 0.55f);
                     if (dot.resolvedStyle.backgroundColor != colour) dot.style.backgroundColor = colour;
                     float pulse = reading && i == now ? 1.25f + 0.12f * Mathf.Sin(Time.unscaledTime * 3f) : 1f;
                     dot.style.scale = new Scale(Vector2.one * pulse);
