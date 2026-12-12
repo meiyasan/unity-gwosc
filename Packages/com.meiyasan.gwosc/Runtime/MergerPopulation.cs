@@ -91,7 +91,7 @@ namespace Gwosc
         readonly Button back;
 
         /// <summary>The run shown alone (-1: all of them).</summary>
-        public int Focus { get => focus; set { focus = value; Lay(); } }
+        public int ShownRun { get => focus; set { focus = value; Lay(); } }
 
         public MergerPopulation(IReadOnlyList<GwoscCatalog.PopulationEvent> events, Action<GwoscCatalog.PopulationEvent> chosen, Action closed)
         {
@@ -106,7 +106,7 @@ namespace Gwosc
             about = Text("", 15, false); about.style.left = 36; about.style.top = 66; about.style.maxWidth = 460; about.style.whiteSpace = WhiteSpace.Normal; about.style.color = new Color(1f, 1f, 1f, 0.7f);
             var credit = Text("After \"The cosmic neighborhood of gravitational waves\" (D. Davis, R. Udall / Caltech / LIGO-Virgo-KAGRA). Data: GWOSC.", 12, false);
             credit.style.left = 36; credit.style.bottom = 22; credit.style.color = new Color(1f, 1f, 1f, 0.5f);
-            back = Plain("All runs", () => Focus = -1); back.style.left = 36; back.style.top = 150;
+            back = Plain("All runs", () => ShownRun = -1); back.style.left = 36; back.style.top = 150;
             var close = Plain("Close", () => this.closed?.Invoke()); close.style.right = 36; close.style.top = 84;
             tip = Text("", 15, true); tip.pickingMode = PickingMode.Ignore;
             tip.style.backgroundColor = new Color(0.06f, 0.07f, 0.1f, 0.95f); tip.style.paddingLeft = tip.style.paddingRight = 10; tip.style.paddingTop = tip.style.paddingBottom = 6;
@@ -214,8 +214,8 @@ namespace Gwosc
             int dot = DotAt(local);
             if (dot >= 0) { chosen?.Invoke(dots[dot].of); return; }
             int run = SectionAt(local);
-            if (focus >= 0) { if (run < 0) Focus = -1; }
-            else if (run >= 0) Focus = run;
+            if (focus >= 0) { if (run < 0) ShownRun = -1; }
+            else if (run >= 0) ShownRun = run;
         }
 
         void Draw(MeshGenerationContext ctx)
