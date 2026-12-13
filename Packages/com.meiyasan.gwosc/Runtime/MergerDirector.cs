@@ -459,11 +459,31 @@ namespace Gwosc
         const int TubeAlong = 320, TubeRound = 48;
         Mesh tubeMesh; Vector3[] tubeVerts; Color32[] tubeColours;
         LineRenderer beamX, beamY, beamOut;
-        // (Each end mass's two wires, either side of it: they lean as the wave moves the mass along its arm.)
-        readonly LineRenderer[] wiresX = new LineRenderer[2], wiresY = new LineRenderer[2];
+        // A mass hung from its bar by two wires, either side of it: it swings along its arm as the wave moves it,
+        // its wires and itself turning about the bar.
+        sealed class Hanging
+        {
+            public Transform mass; public Vector3 at, along, across; public Quaternion turn;
+            public readonly LineRenderer[] wires = new LineRenderer[2];
+            /// <summary>Moves the mass by so much along its arm (away from the beam splitter), on the arc of its wires.</summary>
+            public void Swing(float by)
+            {
+                float angle = Mathf.Asin(Mathf.Clamp(by / WireLength, -0.9f, 0.9f));
+                Vector3 bar = at + Vector3.up * WireLength, down = along * Mathf.Sin(angle) - Vector3.up * Mathf.Cos(angle);
+                Quaternion tilt = Quaternion.FromToRotation(Vector3.down, down);
+                mass.localPosition = bar + down * WireLength; mass.localRotation = tilt * turn;
+                for (int side = 0; side < 2; side++)
+                    wires[side].SetPosition(1, bar + across * (side == 0 ? -MirrorRadius : MirrorRadius) + down * WireLength);
+            }
+        }
+        readonly List<Hanging> hangingX = new(), hangingY = new();
         /// <summary>How high the bar each mass hangs from is over the masses' middles, in units of the scene (the wires' length).</summary>
         public const float WireLength = 2.05f;
         const float MirrorRadius = 0.45f;
+        /// <summary>How far an end mirror swings along its arm at the wave's peak, for an arm that lies along the
+        /// stretch, in units of the scene (an input mirror by its share of it); the input mirrors hang so far from the
+        /// beam splitter.</summary>
+        public const float MirrorSwing = 1f, InnerAt = 1.4f;
         Texture2D waveTexture;
         MaterialPropertyBlock block;
         AudioSource speaker;
@@ -1020,21 +1040,23 @@ namespace Gwosc
                 return w;
             }
             // Each mass hangs from two wires, from the ends of a bar over it down to its two sides: so it is free
-            // along the beam (the ground's shaking does not reach it, the wave does); an end mass's wires lean as the
-            // wave moves it along its arm. (The inner masses, a few metres from the beam splitter where the end ones are
-            // kilometres away, move some hundreds of times less: they stay still.)
-            Transform Hung(string name, Transform arm, Vector3 at, Vector3 across, Quaternion turn, LineRenderer[] wires)
+            // along the beam (the ground's shaking does not reach it, the wave does), and the four swing as the wave
+            // stretches and squeezes each arm in its own way. (What is measured is the length between an arm's two
+            // mirrors: seen from the beam splitter, as drawn here, the end mirror moves and the input one a little.)
+            Transform Hung(string name, Transform arm, Vector3 at, Vector3 along, Vector3 across, Quaternion turn, List<Hanging> into)
             {
                 var suspension = Group(name, arm);
                 var mass = Part("Mirror", suspension, PrimitiveType.Cylinder, at, mirror, glass, turn);
                 Part("Bar", suspension, PrimitiveType.Cube, at + Vector3.up * WireLength, Vector3.one * 0.08f + across * (2f * MirrorRadius + 0.2f), metal);
+                var hanging = new Hanging { mass = mass, at = at, along = along, across = across, turn = turn };
                 for (int side = 0; side < 2; side++)
                 {
                     var w = Wire(side == 0 ? "Wire (left)" : "Wire (right)", suspension);
                     Vector3 edge = at + across * (side == 0 ? -MirrorRadius : MirrorRadius);
                     w.SetPosition(0, edge + Vector3.up * WireLength); w.SetPosition(1, edge);
-                    if (wires != null) wires[side] = w;
+                    hanging.wires[side] = w;
                 }
+                into.Add(hanging);
                 return mass;
             }
 
@@ -1045,13 +1067,14 @@ namespace Gwosc
 
             Part("Beam splitter", b, PrimitiveType.Cube, Vector3.zero, new Vector3(0.9f, 0.6f, 0.05f), glass, Quaternion.Euler(0f, 45f, 0f));
 
+            hangingX.Clear(); hangingY.Clear();
             var armX = Group("Arm X", b);
-            Hung("Inner mass X", armX, new Vector3(1.4f, 0f, 0f), Vector3.forward, alongX, null);
-            etmX = Hung("Test mass X", armX, new Vector3(Arm, 0f, 0f), Vector3.forward, alongX, wiresX);
+            Hung("Inner mass X", armX, new Vector3(InnerAt, 0f, 0f), Vector3.right, Vector3.forward, alongX, hangingX);
+            etmX = Hung("Test mass X", armX, new Vector3(Arm, 0f, 0f), Vector3.right, Vector3.forward, alongX, hangingX);
             beamX = Beam("Beam", armX, 0.1f);
             var armY = Group("Arm Y", b);
-            Hung("Inner mass Y", armY, new Vector3(0f, 0f, 1.4f), Vector3.right, alongZ, null);
-            etmY = Hung("Test mass Y", armY, new Vector3(0f, 0f, Arm), Vector3.right, alongZ, wiresY);
+            Hung("Inner mass Y", armY, new Vector3(0f, 0f, InnerAt), Vector3.forward, Vector3.right, alongZ, hangingY);
+            etmY = Hung("Test mass Y", armY, new Vector3(0f, 0f, Arm), Vector3.forward, Vector3.right, alongZ, hangingY);
             beamY = Beam("Beam", armY, 0.1f);
             beamX.startColor = beamX.endColor = beamY.startColor = beamY.endColor = new Color(1f, 0.25f, 0.18f, 0.95f);
 
@@ -1956,6 +1979,20 @@ namespace Gwosc
             return detectors[i].Response(across, upward);
         }
 
+        /// <summary>How an observatory's arms answer this event's wave: along each arm, the share of the plus and of the
+        /// cross polarisation it feels (an arm along the stretch: plus 1, cross 0; at an eighth of a turn from it: plus
+        /// 0, cross 1; one along the wave's line of travel: nothing).</summary>
+        public void ArmAnswers(GwDetector d, out float plusX, out float crossX, out float plusY, out float crossY)
+        {
+            Polarisation(out var across, out var upward);
+            Along(d.ArmX, out plusX, out crossX); Along(d.ArmY, out plusY, out crossY);
+            void Along(Vector3 arm, out float plus, out float cross)
+            {
+                float a = Vector3.Dot(arm, across), u = Vector3.Dot(arm, upward);
+                plus = a * a - u * u; cross = 2f * a * u;
+            }
+        }
+
         readonly HashSet<string> ifoOff = new();
         /// <summary>Whether a detector is taken into account (its plot, its arms' answer): all are, until one is put off.</summary>
         public bool IfoOn(int i) => i >= 0 && i < detectors.Count && !ifoOff.Contains(detectors[i].Code);
@@ -2135,22 +2172,24 @@ namespace Gwosc
         {
             var here = detectors[detector];
             double late = Arrival[detector], first = late; foreach (double a in Arrival) first = System.Math.Min(first, a);
-            float h = (float)(Binary.Strain(t - late) / Binary.PeakAmplitude);
-            // (An arm of 4 km changes by a thousandth of a proton's width; drawn here as half a unit of 8.)
-            float shift = 0.45f * h;
-            // (The mass slides along its arm, its wires leaning: free along the beam, it does not swing; the rise on the
-            // arc of its wires, drawn once, is of the order of 1e-36 m.)
-            etmX.localPosition = new Vector3(Arm + shift, 0f, 0f); etmY.localPosition = new Vector3(0f, 0f, Arm - shift);
-            beamX.SetPosition(0, Vector3.zero); beamX.SetPosition(1, new Vector3(Arm + shift, 0f, 0f));
-            beamY.SetPosition(0, Vector3.zero); beamY.SetPosition(1, new Vector3(0f, 0f, Arm - shift));
-            for (int side = 0; side < 2; side++)
-            {
-                float z = side == 0 ? -MirrorRadius : MirrorRadius;
-                wiresX[side].SetPosition(1, new Vector3(Arm + shift, 0f, z));
-                wiresY[side].SetPosition(1, new Vector3(z, 0f, Arm - shift));
-            }
+            // Each arm's own stretch: the wave's two polarisations (the pair face on: plus as the cosine of its phase,
+            // cross as its sine) read along the arm. The X and Y arms of an observatory lie each its own way across
+            // the wave, so each follows it with its own size and its own delay (they were drawn one the other's mirror).
+            ArmAnswers(here, out float px, out float cx, out float py, out float cy);
+            double ago = t - late, size = Binary.Amplitude(ago) / Binary.PeakAmplitude, turn = Binary.Phase(ago);
+            float plus = (float)(size * System.Math.Cos(turn)), cross = (float)(size * System.Math.Sin(turn));
+            float ex = px * plus + cx * cross, ey = py * plus + cy * cross;
+            // (An arm of 4 km changes by a thousandth of a proton's width; drawn here, at the most an arm can be
+            // stretched, its end mirror moves by MirrorSwing. Seen from the beam splitter, each mirror moves in
+            // proportion to how far it hangs from it: the end mirror the most, the input one a little.)
+            float endX = MirrorSwing * ex, endY = MirrorSwing * ey;
+            hangingX[0].Swing(endX * InnerAt / Arm); hangingX[1].Swing(endX);
+            hangingY[0].Swing(endY * InnerAt / Arm); hangingY[1].Swing(endY);
+            beamX.SetPosition(0, Vector3.zero); beamX.SetPosition(1, new Vector3(Arm + endX, 0f, 0f));
+            beamY.SetPosition(0, Vector3.zero); beamY.SetPosition(1, new Vector3(0f, 0f, Arm + endY));
 
-            float phase = 2.6f * h, lightOut = Mathf.Sin(0.5f * phase); lightOut *= lightOut;
+            // (The light out follows the difference of the two arms' lengths: nothing while they change alike.)
+            float phase = 1.3f * (ex - ey), lightOut = Mathf.Sin(0.5f * phase); lightOut *= lightOut;
             fringeMaterial.SetFloat("_Phase", phase);
             var viewer = Camera.main;
             if (viewer != null && darkPort != null) darkPort.rotation = Quaternion.LookRotation(darkPort.position - viewer.transform.position, viewer.transform.up);
@@ -2158,17 +2197,19 @@ namespace Gwosc
             var b = benchRoot.transform;
             Labels.Add((b.TransformPoint(new Vector3(-3.2f, 0.7f, 0f)), "Laser", Color.white));
             Labels.Add((b.TransformPoint(new Vector3(0f, 0.8f, 0f)), "Beam splitter", Color.white));
-            Labels.Add((b.TransformPoint(new Vector3(Arm + shift, 1.1f, 0f)), "Test mass", Color.white));
-            Labels.Add((b.TransformPoint(new Vector3(0f, 1.1f, Arm - shift)), "Test mass", Color.white));
+            Labels.Add((b.TransformPoint(new Vector3(Arm + endX, 1.1f, 0f)), "Test mass X", Color.white));
+            Labels.Add((b.TransformPoint(new Vector3(0f, 1.1f, Arm + endY)), "Test mass Y", Color.white));
             Labels.Add((b.TransformPoint(new Vector3(0f, -0.55f, -3f)), "Photodetector", Color.white));
             // (How much of the light reaches the middle of the spot: none while the arms are equal; the rings round it move as that changes.)
             Labels.Add((b.TransformPoint(DarkPortAt + Vector3.up * 0.85f), lightOut < 0.005f ? "Light at the photodetector: dark in the middle" : $"Light at the photodetector: {lightOut * 100f:0}% in the middle", new Color(1f, 0.55f, 0.45f)));
             // Which observatory this is and where: the Earth view shows them all, this one is inside one of them.
             string place = $"{Mathf.Abs(here.Latitude):0.00} {(here.Latitude >= 0f ? "N" : "S")}, {Mathf.Abs(here.Longitude):0.00} {(here.Longitude >= 0f ? "E" : "W")}";
             Labels.Add((b.TransformPoint(new Vector3(-2.6f, -1.4f, -2.6f)), $"{here.Name} ({here.Code})  {place}" + (DirectionAssumed ? "" : $"  arrival: {(late - first) * 1000.0:0.0} ms after the first detector"), ColourOf(here)));
-            // (The model is the pair seen face on from overhead; averaged over how it may lie and where, a detector feels 2/5 of that.)
+            // (At the peak the difference of the arms is half the strain times the arm's length times how differently
+            // the two arms lie across the wave.)
             double armKm = here.Code == "G1" ? 0.6 : here.Code == "V1" || here.Code == "K1" ? 3.0 : 4.0;
-            Caption = $"In {here.Name}, one arm becomes longer and the other arm becomes shorter. At the peak, the difference is approximately {0.4 * Binary.PeakAmplitude * armKm * 1000.0 * 1e18:0.0} attometres ({armKm:0} km arms).";
+            double apart = System.Math.Sqrt((px - py) * (px - py) + (cx - cy) * (cx - cy));
+            Caption = $"In {here.Name}, each arm follows the wave in its own way: the X arm with {Mathf.Sqrt(px * px + cx * cx) * 100f:0}% of the most an arm can be stretched, the Y arm with {Mathf.Sqrt(py * py + cy * cy) * 100f:0}%. The light measures the difference between them. At the peak it is approximately {0.5 * apart * Binary.PeakAmplitude * armKm * 1000.0 * 1e18:0.0} attometres ({armKm:0} km arms).";
         }
     }
 }

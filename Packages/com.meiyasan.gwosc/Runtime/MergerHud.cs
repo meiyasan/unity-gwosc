@@ -381,7 +381,7 @@ namespace Gwosc
                 for (int i = 0; i < director.Detectors.Count; i++) { int k = i; row.Add(Btn(director.Detectors[i].Code, director.detector == i, () => director.Watch(k))); }
                 panel.Add(row);
                 panel.Add(Lbl("The Earth view shows the wave and the sequence of the detectors. This view shows one detector. The wave changes the length of the two arms. Then light goes to the photodetector.", "note"));
-                panel.Add(Lbl("The mirrors hang so that they are free along the beam. The wave changes distances: the end mirror, kilometres away, moves; the input mirror, a few metres from the beam splitter, moves hundreds of times less. They do not swing: each moves by about a thousandth of a proton's width, drawn here a billion billion times larger.", "note"));
+                panel.Add(Lbl("The mirrors hang so that they are free along the beam. The wave stretches and squeezes space across its way: each arm lies its own way across it, so each follows it with its own size and its own delay, and an arm along the wave's way does not change at all. Seen from the beam splitter, as drawn, each mirror moves in proportion to its distance from it: the end mirror the most, the input one a little. What is measured is the difference between the two arms. It is about a thousandth of a proton's width, drawn here a billion billion times larger.", "note"));
             }
             else if (director.stage == MergerStage.Tones)
             {
