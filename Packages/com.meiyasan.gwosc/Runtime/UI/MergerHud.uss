@@ -206,7 +206,10 @@
 .aside-about { font-size: 13px; color: var(--muted); padding: 0; margin: 2px 0 6px 0; white-space: normal; }
 .aside-note { font-size: 12px; color: #ffd27a; padding: 0; margin: 4px 0 0 0; white-space: normal; }
 .plot-head-space { flex-grow: 1; }
-.legend-line { position: absolute; right: 8px; font-size: 13px; padding: 0; margin: 0; -unity-text-align: upper-right; }
+.legend-line { position: absolute; right: 8px; left: 60px; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; padding: 0; margin: 0; }
+.strip-legend-item { font-size: 13px; padding: 1px 4px 1px 4px; margin: 0 0 0 8px; border-radius: 3px; white-space: nowrap; }
+/* A tone's name in the Tones view: a click shows or hides it */
+.legend-click:hover { background-color: rgba(255, 255, 255, 0.1); }
 .tag { position: absolute; font-size: 16px; -unity-font-style: bold; padding: 2px 8px 2px 8px; margin: 0; border-radius: 6px; background-color: rgba(8, 10, 16, 0.55); white-space: nowrap; }
 .card { position: absolute; left: 520px; right: 18px; top: 40%; font-size: 44px; -unity-font-style: bold; color: #fff4d6; -unity-text-align: middle-center; white-space: normal; }
 

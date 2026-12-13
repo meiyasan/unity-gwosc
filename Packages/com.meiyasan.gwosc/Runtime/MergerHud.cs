@@ -24,7 +24,8 @@ namespace Gwosc
         SimViewTools tools;
         Camera cam;
         VisualElement screen, panel, plots, canvas;
-        Label speed, time, caption, card, legend, fetchNote, strainNote;
+        Label speed, time, caption, card, fetchNote, strainNote;
+        VisualElement legend;
         // (The strip's side: what is shown, the story's caption over one line per row, a click on a line to hear that row.)
         VisualElement aside, asideRows, headTitle; string hearingShown = null;
         VisualElement bar; Button pause, loop, names, slowButton, evenButton; readonly List<(Button button, string code)> speakers = new();
@@ -153,7 +154,7 @@ namespace Gwosc
             // A click or a drag on the strip puts the clock there: back to any moment, or on.
             canvas.tooltip = "Click or drag: go to that moment and pause";
             Scrubbable(canvas);
-            legend = Lbl("", "legend-line"); legend.style.top = 0; canvas.Add(legend);
+            legend = El("legend-line"); legend.pickingMode = PickingMode.Ignore; legend.style.top = 0; canvas.Add(legend);
             // The side: the caption, what the recordings are, and a line for each row (a click: hear that row).
             var body = El("plot-body");
             aside = El("plot-aside");
@@ -884,7 +885,7 @@ namespace Gwosc
             rowTitles.Clear();
             asideRows.Clear();
             int n = director.Rows.Count;
-            var names = new System.Text.StringBuilder();
+            legend.Clear();
             for (int i = 0; i < n; i++)
             {
                 var row = director.Rows[i];
@@ -900,9 +901,9 @@ namespace Gwosc
                 tag.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; director.ToggleRow(k); ev.StopPropagation(); });
                 (i == 0 ? headTitle : canvas).Add(tag); rowTitles.Add(tag);
                 if (i > 0) continue;
-                foreach (var c in row.curves) if (!string.IsNullOrEmpty(c.name)) names.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.colour)}>{c.name}</color>   ");
+                if (row.code == "Ringdown") { ToneLegend(row); continue; }
+                foreach (var c in row.curves) if (!string.IsNullOrEmpty(c.name)) legend.Add(LegendItem(c.name, c.colour));
             }
-            legend.text = names.ToString();
             // On the side, under the caption: what the rows show, as plain text (their names are on the rows
             // themselves; the sounds are the bar's speakers). Once when every row says the same, else a line for each,
             // led by its name in its colour. (Each was a grey box, with a speaker in it and its name again.)
@@ -920,6 +921,38 @@ namespace Gwosc
             else foreach (var (code, colour, about) in abouts) asideRows.Add(Lbl($"<b><color=#{ColorUtility.ToHtmlStringRGB(colour)}>{code}</color></b>  {about}", "aside-about"));
             rowsShown = director.RowsVersion;
             hearingShown = null;
+        }
+
+        Label LegendItem(string text, Color colour)
+        {
+            var l = Lbl(text, "strip-legend-item");
+            l.style.color = colour;
+            l.pickingMode = PickingMode.Ignore;
+            return l;
+        }
+
+        // The Tones view's legend: the full wave, then every tone of the list, a hidden one dimmed (it is off the strip,
+        // so its name stays here to bring it back). A click on a tone shows or hides it on the strip, on the sheet and
+        // in the full wave, as its button in the side menu does, without the menu.
+        void ToneLegend(PlotRow row)
+        {
+            if (row.curves.Count > 0) legend.Add(LegendItem(row.curves[0].name, row.curves[0].colour));
+            var modes = director.toneModes;
+            if (modes == null || director.Binary == null) return;
+            for (int t = 0; t < modes.Count; t++)
+            {
+                var mode = modes[t];
+                if (mode == null || !mode.Valid) continue;
+                int k = t;
+                var tone = director.Binary.Tone(mode.l, mode.m, mode.n);
+                var item = LegendItem($"{mode.Name}: {tone.Frequency:0} Hz, decay time {tone.DecayTime * 1000.0:0.0} ms", MergerDirector.ToneColour(t));
+                item.AddToClassList("legend-click");
+                item.pickingMode = PickingMode.Position;
+                if (!mode.shown) item.style.opacity = 0.4f;
+                item.tooltip = mode.shown ? $"Hide {mode.Name}: off the strip, the sheet and the full wave" : $"Show {mode.Name} again";
+                item.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; director.Tone(k, !director.toneModes[k].shown); ev.StopPropagation(); });
+                legend.Add(item);
+            }
         }
 
         // The bar's speakers shown as heard or silent, and the rows' names on the strip dimmed while silent.
