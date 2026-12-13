@@ -2,6 +2,8 @@
 // Each mass dents the sheet; the wave is a two-armed spiral, cos(2 theta - phase(t - r / speed)): the sheet at a
 // distance shows what left the pair a while ago, so the chirp is seen as ripples closing up on each other. Phase and
 // size at each time come from a texture (_Wave: r size 0 to 1, g phase in radians) over _Start to _End seconds.
+// With _ToneCount tones (the Tones view's one sheet), what leaves after the peak is their sum instead: each a row of
+// _Tones (size and phase over the same seconds), with its arms (_ToneM) and its share (_ToneGain).
 Shader "GWOSC/Spacetime"
 {
     Properties
@@ -29,6 +31,8 @@ Shader "GWOSC/Spacetime"
             sampler2D _Wave;
             float4 _Color, _Line, _BodyA, _BodyB, _Crest, _Trough;
             float _Cell, _T, _Start, _End, _Speed, _Ripple, _Near, _Half, _M;
+            sampler2D _Tones;
+            float _ToneCount, _ToneM[8], _ToneGain[8];
 
             struct v2f { float4 pos : SV_POSITION; float3 flat : TEXCOORD0; float wave : TEXCOORD1; };
 
@@ -44,7 +48,22 @@ Shader "GWOSC/Spacetime"
                 float4 w = tex2Dlod(_Wave, float4(saturate(u), 0.5, 0, 0));
                 // (The wave's first and last edges are eased: its front was a step across the sheet.)
                 float size = w.r * smoothstep(0, 0.03, u) * (1 - smoothstep(0.97, 1, u));
-                float wave = size * cos(_M * atan2(p.z, p.x) - w.g) * smoothstep(_Near * 0.6, _Near * 1.6, r) * (2 * _Near / (r + 2 * _Near));
+                float theta = atan2(p.z, p.x);
+                float shape = size * cos(_M * theta - w.g);
+                if (_ToneCount > 0.5)
+                {
+                    // (Before the peak the orbit's wave; after it, the tones added: each 0 before the peak.)
+                    float tret = _T - r / _Speed;
+                    shape = tret < 0 ? shape : 0;
+                    float ease = smoothstep(0, 0.03, u) * (1 - smoothstep(0.97, 1, u));
+                    for (int k = 0; k < 8; k++)
+                    {
+                        if (k >= _ToneCount) break;
+                        float4 tk = tex2Dlod(_Tones, float4(saturate(u), (k + 0.5) / 8.0, 0, 0));
+                        shape += _ToneGain[k] * tk.r * ease * cos(_ToneM[k] * theta - tk.g);
+                    }
+                }
+                float wave = shape * smoothstep(_Near * 0.6, _Near * 1.6, r) * (2 * _Near / (r + 2 * _Near));
                 o.flat = p; o.wave = wave;
                 p.y += -well + _Ripple * wave;
                 o.pos = UnityObjectToClipPos(float4(p, 1));

@@ -24,8 +24,10 @@ namespace Gwosc
         SimViewTools tools;
         Camera cam;
         VisualElement screen, panel, plots, canvas;
-        Label speed, time, caption, card, legend, fetchNote;
-        VisualElement bar; Button pause, loop, fast, names;
+        Label speed, time, caption, card, legend, fetchNote, strainNote;
+        // (The strip's side: what is shown, the story's caption over one line per row, a click on a line to hear that row.)
+        VisualElement aside, asideRows; string hearingShown = null;
+        VisualElement bar; Button pause, loop, fast, names; readonly List<(Button button, string code)> speakers = new();
         Toggle namesToggle;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
         VisualElement ifoBar, spectro; Texture2D spectroShown;
@@ -123,7 +125,8 @@ namespace Gwosc
             // (Never hidden: the wave against time is what the merger is read by.)
             plots = El("panel", "plots", SimHudBar.KeepClass);
             var head = El("plot-head");
-            caption = Lbl("", "caption"); head.Add(caption);
+            // (What the strip shows is said on its side, so the strips keep their height: the head holds the switches.)
+            head.Add(El("plot-head-space"));
             ifoBar = El("seg"); head.Add(ifoBar);
             var which = El("seg"); head.Add(which);
             strainButton = Btn("Strain", false, () => ShowQ(false)); strainButton.tooltip = "Show the strain against time";
@@ -144,8 +147,16 @@ namespace Gwosc
             canvas.tooltip = "Click or drag: go to that moment and pause";
             Scrubbable(canvas);
             legend = Lbl("", "legend-line"); legend.style.top = 0; canvas.Add(legend);
-            plots.Add(spectro);
-            plots.Add(canvas);
+            // The side: the caption, what the recordings are, and a line for each row (a click: hear that row).
+            var body = El("plot-body");
+            aside = El("plot-aside");
+            caption = Lbl("", "caption"); caption.AddToClassList("aside-caption"); aside.Add(caption);
+            asideRows = El("aside-rows"); aside.Add(asideRows);
+            strainNote = Lbl("", "aside-note"); aside.Add(strainNote);
+            var main = El("plot-main");
+            main.Add(spectro); main.Add(canvas);
+            body.Add(aside); body.Add(main);
+            plots.Add(body);
             screen.Add(plots);
             card = Lbl("", "card"); screen.Add(card);
             banner = El("banner", SimHudBar.KeepClass); banner.pickingMode = PickingMode.Ignore;   // (kept by the bar: it is shown when the bar has put the menu away)
@@ -370,7 +381,7 @@ namespace Gwosc
                 // How they are laid out: a row read as a sum, or each over the full wave's sheet.
                 var layout = El("preset-row", "seg");
                 layout.Add(Btn("In a row", !director.tonesOverlaid, () => { director.OverlayTones(false); Build(); }));
-                layout.Add(Btn("Overlaid", director.tonesOverlaid, () => { director.OverlayTones(true); Build(); }));
+                layout.Add(Btn("One sheet", director.tonesOverlaid, () => { director.OverlayTones(true); Build(); }));
                 panel.Add(layout);
                 // Each tone of the list: shown or hidden, in its colour, and taken out with the cross.
                 var modes = director.toneModes ?? new List<MergerToneMode>();
@@ -409,7 +420,7 @@ namespace Gwosc
             }
             else panel.Add(Lbl(director.HasData && director.stage != MergerStage.Source
                 ? "The recorded data and the template are from GWOSC (gwosc.org). They are from figure 1 of the GW150914 discovery paper."
-                : director.stage == MergerStage.Earth || director.stage == MergerStage.Detector ? "This wave is a model, drawn in simulated noise as strong as gives the event its signal to noise. It is not recorded data." : "This wave is a model. It is not recorded data.", "note"));
+                : director.stage == MergerStage.Earth || director.stage == MergerStage.Detector ? (director.recordedStrain ? "Each observatory's strain is its own recording from GWOSC (gwosc.org): the 32 s around the event, whitened and band-passed as GWOSC's tutorials do it, the model fitted to it through the same filter. Where GWOSC has no such file, or before it is downloaded, the model is drawn in simulated noise as strong as gives the event its signal to noise. The speakers on the strip's bar choose which observatories are heard." : "This wave is a model, drawn in simulated noise as strong as gives the event its signal to noise. It is not recorded data.") : "This wave is a model. It is not recorded data.", "note"));
             SimSections.Fold(panel, "Merger.left");
             screen.Add(panel);
             Lay();
@@ -483,33 +494,55 @@ namespace Gwosc
             bar.Add(Icon("Back to the start of this view; again at once: the view before (Left Arrow key)", Back, (p, c, u) => ToStart(p, c, u)));
             loop = Icon("Repeat: start the view again each time it ends", () => director.loop = !director.loop, (p, c, u) => Repeat(p, c, u));
             bar.Add(loop);
-            // Full speed: the clock no longer slows where the wave is strongest (the panel's Even speed, at hand
-            // on the strip: lit while on, pressed again for the slow passage back).
-            fast = Icon("Full speed: no slowing down at the merger (again: slow at the merger)", () => director.evenPace = !director.evenPace, (p, c, u) =>
+            // The pace: slowed at the merger (an hourglass, lit) or in one go (two arrows), the panel's Slow at the
+            // merger and Even speed at hand on the strip. (Its two arrows alone, lit for full speed, did not say which
+            // it was; it stood in the game's bar at the top right for a while, away from the strip it is about.)
+            fast = Icon("Slowed at the merger: press to play it in one go", () => director.evenPace = !director.evenPace, (p, c, u) =>
             {
-                Fill(p, c + new Vector2(-1f, -0.8f) * u, c + new Vector2(0f, 0f) * u, c + new Vector2(-1f, 0.8f) * u);
-                Fill(p, c + new Vector2(0f, -0.8f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(0f, 0.8f) * u);
+                if (director.evenPace)
+                {
+                    Fill(p, c + new Vector2(-1f, -0.8f) * u, c + new Vector2(0f, 0f) * u, c + new Vector2(-1f, 0.8f) * u);
+                    Fill(p, c + new Vector2(0f, -0.8f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(0f, 0.8f) * u);
+                    return;
+                }
+                // (An hourglass: its glass, the sand heaped below, a thread falling.)
+                p.BeginPath();
+                p.MoveTo(c + new Vector2(-0.6f, -0.95f) * u); p.LineTo(c + new Vector2(0.6f, -0.95f) * u); p.LineTo(c + new Vector2(0.08f, 0f) * u);
+                p.LineTo(c + new Vector2(0.6f, 0.95f) * u); p.LineTo(c + new Vector2(-0.6f, 0.95f) * u); p.LineTo(c + new Vector2(-0.08f, 0f) * u);
+                p.ClosePath(); p.Stroke();
+                Fill(p, c + new Vector2(-0.4f, 0.9f) * u, c + new Vector2(0f, 0.45f) * u, c + new Vector2(0.4f, 0.9f) * u);
+                p.BeginPath(); p.MoveTo(c + new Vector2(0f, 0.05f) * u); p.LineTo(c + new Vector2(0f, 0.5f) * u); p.Stroke();
             });
             bar.Add(fast);
             // The names on the scene, shown or put away (the side menu's switch, at hand on the strip: lit while
             // shown; the strip stays while Learn is open, the side menu does not).
             names = Icon("Names on the scene: show or hide them", () => ShowNames(!sceneNames), (p, c, u) => Tag(p, c, u));
             bar.Add(names);
-            bar.Add(Icon("Play the sound of the full wave at real speed", () => director.Hear(), (p, c, u) =>
+            // The sounds: a speaker for each this view offers, white for the source, in its colour for each observatory
+            // (the Earth view's play together, each at its own time and on its own side). Lit and sounding while heard,
+            // grey and struck through while not. (They were on the lines at the left too, and here two speakers played
+            // a sound once beside the tone that went on.)
+            speakers.Clear();
+            foreach (var (code, colour) in director.SoundChoices())
             {
-                Speaker(p, c, u);
-                p.BeginPath(); p.Arc(c + new Vector2(0.05f, 0f) * u, 0.55f * u, -45f, 45f); p.Stroke();
-                p.BeginPath(); p.Arc(c + new Vector2(0.05f, 0f) * u, 1f * u, -45f, 45f); p.Stroke();
-            }));
-            if (director.HasData)
-                bar.Add(Icon("Play the sound of the data that the Hanford detector recorded", () => director.HearData(), (p, c, u) =>
+                string key = code;
+                var b = Icon(code == MergerDirector.SourceSound ? "Sound of the wave: on or off" : $"Sound of {code}: on or off", () => { director.ToggleSound(key); hearingShown = null; }, (p, c, u) =>
                 {
+                    bool heard = director.Heard(key) && director.soundAsItPlays;
+                    var ink = heard ? colour : new Color(0.55f, 0.57f, 0.62f);
+                    p.fillColor = p.strokeColor = ink;
                     Speaker(p, c, u);
-                    // (A recorded trace beside it, not the smooth arcs.)
-                    p.BeginPath(); p.MoveTo(c + new Vector2(0.3f, 0.1f) * u);
-                    foreach (var (x, y) in new[] { (0.5f, -0.5f), (0.7f, 0.7f), (0.9f, -0.9f), (1.1f, 0.4f), (1.3f, -0.1f) }) p.LineTo(c + new Vector2(x, y) * u);
-                    p.Stroke();
-                }));
+                    if (heard)
+                    {
+                        p.BeginPath(); p.Arc(c + new Vector2(0.05f, 0f) * u, 0.55f * u, -45f, 45f); p.Stroke();
+                        p.BeginPath(); p.Arc(c + new Vector2(0.05f, 0f) * u, 1f * u, -45f, 45f); p.Stroke();
+                    }
+                    else { p.BeginPath(); p.MoveTo(c + new Vector2(0.35f, -0.55f) * u); p.LineTo(c + new Vector2(1.1f, 0.55f) * u); p.MoveTo(c + new Vector2(1.1f, -0.55f) * u); p.LineTo(c + new Vector2(0.35f, 0.55f) * u); p.Stroke(); }
+                });
+                speakers.Add((b, key));
+                bar.Add(b);
+            }
+            hearingShown = null;
             barShown = "";
         }
 
@@ -861,18 +894,62 @@ namespace Gwosc
         {
             foreach (var l in rowTitles) l.RemoveFromHierarchy();
             rowTitles.Clear();
+            asideRows.Clear();
             int n = director.Rows.Count;
             var names = new System.Text.StringBuilder();
             for (int i = 0; i < n; i++)
             {
-                var l = Lbl(Headed(director.Rows[i].title), "row-title");
-                l.style.top = Length.Percent(i * 100f / n);
-                canvas.Add(l); rowTitles.Add(l);
+                var row = director.Rows[i];
+                int k = i;
+                Color colour = row.detector >= 0 && row.detector < director.Detectors.Count ? MergerDirector.ColourOf(director.Detectors[row.detector]) : Color.white;
+                // On the row: its short name alone, in its colour (a click: hear it or not).
+                var tag = Lbl(row.code ?? Headed(row.title), "row-title");
+                tag.style.top = Length.Percent(i * 100f / n);
+                tag.style.color = colour;
+                tag.pickingMode = PickingMode.Position;
+                tag.tooltip = $"Sound of {row.code ?? "this row"}: on or off";
+                tag.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; director.ToggleRow(k); ev.StopPropagation(); });
+                canvas.Add(tag); rowTitles.Add(tag);
                 if (i > 0) continue;
-                foreach (var c in director.Rows[i].curves) if (!string.IsNullOrEmpty(c.name)) names.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.colour)}>{c.name}</color>   ");
+                foreach (var c in row.curves) if (!string.IsNullOrEmpty(c.name)) names.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.colour)}>{c.name}</color>   ");
             }
             legend.text = names.ToString();
+            // On the side, under the caption: what the rows show, as plain text (their names are on the rows
+            // themselves; the sounds are the bar's speakers). Once when every row says the same, else a line for each,
+            // led by its name in its colour. (Each was a grey box, with a speaker in it and its name again.)
+            var abouts = new List<(string code, Color colour, string about)>();
+            for (int i = 0; i < n; i++)
+            {
+                var row = director.Rows[i];
+                string about = row.about ?? "";
+                if (about.Length == 0 || row.code == "All") continue;
+                Color colour = row.detector >= 0 && row.detector < director.Detectors.Count ? MergerDirector.ColourOf(director.Detectors[row.detector]) : Color.white;
+                abouts.Add((row.code ?? "", colour, about));
+            }
+            bool same = abouts.TrueForAll(a => a.about == abouts[0].about);
+            if (abouts.Count > 0 && (same || abouts.Count == 1)) asideRows.Add(Lbl(abouts[0].about, "aside-about"));
+            else foreach (var (code, colour, about) in abouts) asideRows.Add(Lbl($"<b><color=#{ColorUtility.ToHtmlStringRGB(colour)}>{code}</color></b>  {about}", "aside-about"));
             rowsShown = director.RowsVersion;
+            hearingShown = null;
+        }
+
+        // The bar's speakers shown as heard or silent, and the rows' names on the strip dimmed while silent.
+        void Hearing()
+        {
+            var key = new System.Text.StringBuilder(director.soundAsItPlays ? "1/" : "0/");
+            foreach (var (_, code) in speakers) key.Append(director.Heard(code) ? '1' : '0');
+            key.Append('/');
+            for (int i = 0; i < director.Rows.Count; i++) key.Append(director.RowHeard(i) ? '1' : '0');
+            string now = key.ToString();
+            if (now == hearingShown) return;
+            hearingShown = now;
+            foreach (var (button, code) in speakers)
+            {
+                button.EnableInClassList("on", director.soundAsItPlays && director.Heard(code));
+                button.MarkDirtyRepaint();
+                foreach (var c in button.Children()) c.MarkDirtyRepaint();
+            }
+            for (int i = 0; i < rowTitles.Count && i < director.Rows.Count; i++) rowTitles[i].style.opacity = director.RowHeard(i) ? 1f : 0.45f;
         }
 
         bool OverUi(Vector2 at)
@@ -893,7 +970,13 @@ namespace Gwosc
             {
                 barShown = barNow;
                 loop.EnableInClassList("on", director.loop);
-                fast?.EnableInClassList("on", director.evenPace);
+                fast?.EnableInClassList("on", !director.evenPace);
+                if (fast != null)
+                {
+                    fast.tooltip = director.evenPace ? "In one go: press to slow down at the merger" : "Slowed at the merger: press to play it in one go";
+                    foreach (var c in fast.Children()) c.MarkDirtyRepaint();
+                    fast.MarkDirtyRepaint();
+                }
                 names?.EnableInClassList("on", sceneNames);
                 pause.MarkDirtyRepaint(); loop.MarkDirtyRepaint();
             }
@@ -928,6 +1011,8 @@ namespace Gwosc
             string zero = director.stage == MergerStage.Source || director.stage == MergerStage.Tones ? "From the coalescence time." : "From the coalescence time, as seen at the centre of the Earth.";
             if (zeroNote != null && zeroNote.text != zero) zeroNote.text = zero;
             if (caption.text != director.Caption) caption.text = director.Caption;
+            if (strainNote.text != director.StrainNote) { strainNote.text = director.StrainNote; strainNote.style.display = string.IsNullOrEmpty(director.StrainNote) ? DisplayStyle.None : DisplayStyle.Flex; }
+            Hearing();
             card.text = director.Intro > 0f ? director.Caption : "";
             canvas.MarkDirtyRepaint();
             Spectro(); spectro.MarkDirtyRepaint(); Handles(); Banner();
@@ -939,6 +1024,14 @@ namespace Gwosc
             Vector2 moved = pointer - lastPointer;
             lastPointer = pointer;
             bool over = OverUi(pointer);
+            // A click on an observatory of the globe (no drag): its sound on or off.
+            if (Input.GetMouseButtonDown(0)) { pressMoved = 0f; pressOver = over; }
+            else if (Input.GetMouseButton(0)) pressMoved += moved.magnitude;
+            if (Input.GetMouseButtonUp(0) && !over && !pressOver && pressMoved < 6f)
+            {
+                int d = director.DetectorAt(cam, pointer, 48f * Screen.height / 1080f);
+                if (d >= 0) { director.ToggleDetector(d); hearingShown = null; }
+            }
             tools.Drag(over, out var slid, out var turn);
             if (tools.Selects && Input.GetMouseButton(0) && !over) turn = moved;
             if (Input.GetMouseButton(1) && !over) turn = moved;
@@ -964,7 +1057,7 @@ namespace Gwosc
             placeTags = true;
         }
 
-        float tourAside;
+        float tourAside, pressMoved; bool pressOver;
 
         // The names are placed after every Update of the frame: placed in this one's, they were where the bodies were
         // a frame before whenever the director moved them after it, and bounced about a turning pair.

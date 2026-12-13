@@ -242,7 +242,7 @@
         {
           "component": "MergerDirector",
           "method": "tonesOverlaid",
-          "argument": "false"
+          "argument": "true"
         },
         {
           "component": "MergerDirector",

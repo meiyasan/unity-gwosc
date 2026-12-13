@@ -69,6 +69,12 @@ namespace Gwosc
         public float merger = float.NaN;
         /// <summary>The row's signal against time, for its Q-transform (null: none).</summary>
         public System.Func<double, double> signal;
+        /// <summary>Its short name on the strip ("H1"), and what it shows in a few words, for the strip's side.</summary>
+        public string code, about;
+        /// <summary>The observatory it is of (its index in the event's), -1 for none.</summary>
+        public int detector = -1;
+        /// <summary>Recorded data rather than a model (GWOSC's strain); and its samples a second (0: drawn from a formula).</summary>
+        public bool recorded; public int rate;
     }
 
     /// <summary>
@@ -90,6 +96,8 @@ namespace Gwosc
         bool IHudTransport.Playing { get => playing; set => playing = value; }
         bool IHudTransport.CanStepBack => true;
         void IHudTransport.Step(int direction) { if (direction < 0) Previous(); else if (direction > 0) Next(); }
+        // (A view over waits for the next to be asked for: the bar's step on is lit in yellow meanwhile.)
+        bool IHudTransport.Beckons => Waiting;
         string IHudTransport.StepTip(int direction) => $"{(direction < 0 ? "The view before" : "The next view")}: {ViewName(direction < 0 ? (stage == MergerStage.Source ? MergerStage.Tones : stage - 1) : (stage == MergerStage.Tones ? MergerStage.Source : stage + 1))}";
 
         /// <summary>A view's name as the side menu writes it.</summary>
@@ -236,6 +244,8 @@ namespace Gwosc
         public bool playing = true;
         [Tooltip("The story plays by itself: each view goes on to the next when it is over, and after the tones the merger starts again, round and round (off: it waits for the Right Arrow key or a view chosen in the side menu, so there is time to talk).")] public bool autoAdvance = true;
         [Tooltip("A view that is over starts again by itself, round and round.")] public bool loop;
+        [Tooltip("A view that is over waits, the bar's step on lit in yellow, while someone is at the mouse or the keys. Left alone this many seconds (nobody there: an attract mode), the story goes on by itself.")] [Range(2f, 120f)] public float attractAfter = 20f;
+        [Tooltip("Left alone, a view that is over is still held this many seconds before the next one, so its end is seen.")] [Range(0f, 30f)] public float attractHold = 6f;
         [Tooltip("The interferometer shown in the Interferometer view: one of the event's observatories, in their order of arrival.")] [Observatory] public int detector;
         [Tooltip("More events, from GWOSC's catalogue; one fetched by its name is added to them.")] public List<MergerCustom> events = Catalogue();
         [Tooltip("Which of those is in use, when one is.")] public int chosen;
@@ -250,7 +260,8 @@ namespace Gwosc
         [Tooltip("The clock: its speed against the event's time. Made again for each view unless Own curve is on.")] public SimTimeWarp warp = new();
         [Tooltip("Keep the curve as edited here instead of the view's own.")] public bool ownCurve;
         [Tooltip("The remnant's tones in the last view: any (l, m, n) with l from 2 to 4, m from 0 to l, n from 0 to 2. The first is the fundamental (2,2,0), what the others' loudness is told against.")] public List<MergerToneMode> toneModes = DefaultTones();
-        [Tooltip("The Tones view compact: each tone's sheet laid over the full wave's, in its colour, rather than a row read as a sum.")] public bool tonesOverlaid;
+        [Tooltip("The Tones view on one sheet: after the merger the sheet shows the tones shown, added (choose them in the side menu), rather than each on a sheet of its own in a row read as a sum.")] public bool tonesOverlaid = true;
+        [Tooltip("In the Earth and Interferometer views, each observatory's own recording from GWOSC (its 32 s around the event, whitened and band-passed, the model fitted to it), downloaded once and kept in the cache; off, or where GWOSC has none, the model in simulated noise.")] public bool recordedStrain = true;
         [Header("GW150914, from GWOSC: recorded strain and template, Hanford then Livingston")]
         public TextAsset[] recorded = new TextAsset[2];
         public TextAsset[] template = new TextAsset[2];
@@ -395,6 +406,10 @@ namespace Gwosc
         // (A sheet's edge nearest the camera of the Tones view, from its middle: where its name goes.)
         static Vector3 NearEdge => Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.back * 24f;
         readonly List<Material> toneMats = new();
+        /// <summary>The most tones the one sheet adds up (the first so many of the list).</summary>
+        public const int MaxSheetTones = 8;
+        Texture2D tonesTexture;
+        readonly float[] sheetToneM = new float[MaxSheetTones], sheetToneGain = new float[MaxSheetTones];
         static readonly Color[] toneColours = { new(1f, 0.62f, 0.25f), new(0.35f, 0.85f, 1f), new(0.8f, 0.55f, 1f), new(0.55f, 0.95f, 0.45f), new(1f, 0.45f, 0.62f), new(1f, 0.9f, 0.35f), new(0.45f, 0.6f, 1f), new(0.6f, 1f, 0.85f) };
         /// <summary>The colour of tone number i of the list (round a palette of eight).</summary>
         public static Color ToneColour(int i) => toneColours[((i % toneColours.Length) + toneColours.Length) % toneColours.Length];
@@ -444,7 +459,7 @@ namespace Gwosc
         Texture2D waveTexture;
         MaterialPropertyBlock block;
         AudioSource speaker;
-        MergerTone tone;
+        readonly List<MergerTone> voices = new();
         float hushUntil;
         bool skipIntro;
         float sourceKmPerUnit = 150f, waveUnitsPerSecond = 200f, sourceFrom, ringEnd;
@@ -601,6 +616,7 @@ namespace Gwosc
             Intro = stage == MergerStage.Earth && Application.isPlaying && !skipIntro ? 3.5f : 0f;
             skipIntro = false;
             built = Key;
+            RequestStrain();
             Show();
         }
 
@@ -877,6 +893,22 @@ namespace Gwosc
                 tonePlanes.Add(plane.transform); toneMats.Add(mat); planeModes.Add(mode);
                 plane.SetActive(false);
             }
+            // The same tones for the one sheet: a row each of the texture (size and phase over the sheet's seconds).
+            tonesTexture = new Texture2D(samples, MaxSheetTones, TextureFormat.RGBAFloat, false, true) { hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            made.Add(tonesTexture);
+            var rows = new Color[samples * MaxSheetTones];
+            for (int i = 0; i < modes.Count && i < MaxSheetTones; i++)
+            {
+                var tone = Binary.Tone(modes[i].l, modes[i].m, modes[i].n);
+                for (int j = 0; j < samples; j++)
+                {
+                    double t = sourceFrom + (end - sourceFrom) * (j + 0.5) / samples;
+                    rows[i * samples + j] = t < 0 ? new Color(0f, 0f, 0f, 1f) : new Color((float)System.Math.Exp(-t / tone.DecayTime), (float)(2.0 * System.Math.PI * tone.Frequency * t + modes[i].phase), 0f, 1f);
+                }
+            }
+            tonesTexture.SetPixels(rows); tonesTexture.Apply(false);
+            sheetMaterial.SetTexture("_Tones", tonesTexture);
+            sheetMaterial.SetFloat("_ToneCount", 0f);
             sourceRoot.transform.localScale = Vector3.one * (stage == MergerStage.Tones && !tonesOverlaid ? ToneRowScale : 1f);
             overlaidLaid = tonesOverlaid;
         }
@@ -1050,7 +1082,7 @@ namespace Gwosc
             float from = ns ? -0.03f : -0.17f, to = ns ? 0.006f : 0.045f;
             if (stage == MergerStage.Source)
             {
-                var row = new PlotRow { name = "Strain at the source", title = "Strain at the source: model. The peak is 1.", xMin = ns ? -0.03f : sourceFrom, xMax = ringEnd * 1.5f, yMax = 1.15f };
+                var row = new PlotRow { name = "Strain at the source", code = "Source", about = "The model at the source: inspiral, coalescence, ringing. The peak is 1.", title = "Strain at the source: model. The peak is 1.", xMin = ns ? -0.03f : sourceFrom, xMax = ringEnd * 1.5f, yMax = 1.15f };
                 // The three parts of the signal, each in its colour: the inspiral, the coalescence, the ringing.
                 float c1 = Mathf.Max(row.xMin, CoalescenceFrom), c2 = Mathf.Min(row.xMax, RingingFrom);
                 row.curves.Add(Model("Inspiral", InspiralColour, row.xMin, c1, t => Binary.Strain(t) / peak));
@@ -1066,7 +1098,7 @@ namespace Gwosc
                 rowsShownHash = ShownHash();
                 var modes = ValidTones.FindAll(x => x.shown);
                 var list = modes.ConvertAll(x => Binary.Tone(x.l, x.m, x.n));
-                var row = new PlotRow { name = "Ringdown", title = "Ringdown: white, the full wave (model); colours, each tone of the black hole after the merger.", xMin = (float)From, xMax = (float)To, yMax = 1.6f };
+                var row = new PlotRow { name = "Ringdown", code = "Ringdown", about = "White: the full wave (model). Colours: each tone of the new black hole.", title = "Ringdown: white, the full wave (model); colours, each tone of the black hole after the merger.", xMin = (float)From, xMax = (float)To, yMax = 1.6f };
                 System.Func<int, double, double> one = (i, t) => t < 0 ? 0 : modes[i].loudness * System.Math.Exp(-t / list[i].DecayTime) * System.Math.Cos(2.0 * System.Math.PI * list[i].Frequency * t + modes[i].phase);
                 // (Before the peak the wave is the orbit's; after it, the tones shown, added.)
                 System.Func<double, double> whole = t => { if (t < 0) return Binary.Strain(t) / peak; double s = 0; for (int i = 0; i < modes.Count; i++) s += one(i, t); return s; };
@@ -1092,7 +1124,7 @@ namespace Gwosc
                     if (stage == MergerStage.Earth && !IfoOn(d)) continue;
                     int file = d == 0 ? 1 : 0;   // (the fields hold Hanford then Livingston)
                     string code = detectors[d].Code;
-                    var row = new PlotRow { name = $"{code} strain", title = $"{code} strain: recorded by {detectors[d].Name} (GWOSC, filtered), x 1e21. White: the template.", xMin = from, xMax = to, yMax = 1.35f };
+                    var row = new PlotRow { name = $"{code} strain", code = code, detector = d, recorded = true, title = $"{code} strain: recorded by {detectors[d].Name} (GWOSC, filtered), x 1e21. White: the template.", about = "Recorded (GWOSC, the discovery paper's figure 1), filtered, x 1e21. White: the template.", xMin = from, xMax = to, yMax = 1.35f };
                     Read(recorded[file], out var x, out var y); for (int i = 0; i < x.Length; i++) x[i] -= zero;
                     row.curves.Add(new PlotCurve { name = $"{code} recorded", colour = ColourOf(detectors[d]), width = 2.4f, x = x, y = y });
                     row.merger = (float)Arrival[d]; row.signal = Sampled(x, y);
@@ -1116,9 +1148,19 @@ namespace Gwosc
                     if (stage == MergerStage.Earth && !IfoOn(d)) continue;
                     double late = Arrival[d];
                     string code = detectors[d].Code;
+                    if (cleaned.TryGetValue(code, out var real))
+                    {
+                        // Its own recording, whitened and band-passed; white, the model fitted to it through the same filter.
+                        var rec = new PlotRow { name = $"{code} strain", code = code, detector = d, recorded = true, rate = real.rate, title = $"{code} strain: recorded by {detectors[d].Name} (GWOSC), whitened, {real.low:0} to {real.high:0} Hz. White: the model, fitted.", about = real.Clear ? $"Recorded (GWOSC), whitened, {real.low:0}-{real.high:0} Hz. White: the model, fitted." : $"Recorded (GWOSC), whitened, {real.low:0}-{real.high:0} Hz. The chirp is under the noise here: see the Q-transform.", xMin = from, xMax = to, yMax = 1.6f };
+                        rec.curves.Add(new PlotCurve { name = $"{code} recorded", colour = ColourOf(detectors[d]), width = 1.6f, x = real.x, y = real.y });
+                        rec.curves.Add(new PlotCurve { name = $"{code} model", colour = new Color(1f, 1f, 1f, 0.9f), width = 1.3f, x = real.x, y = real.model });
+                        rec.merger = (float)late; rec.signal = Sampled(real.x, real.y);
+                        Rows.Add(rec);
+                        continue;
+                    }
                     // (At the Earth each detector's strip is the wave times its answer to it: what it would measure.)
                     double answer = stage == MergerStage.Earth ? Response(d) : 1.0;
-                    var row = new PlotRow { name = $"{code} strain", title = stage == MergerStage.Earth ? $"{code} strain: model + simulated noise, as {detectors[d].Name} measures it (response {answer:+0.00;-0.00}). White: the model." : $"{code} strain: model + simulated noise at {detectors[d].Name}. White: the model, its peak 1.", xMin = from, xMax = to, yMax = 1.6f };
+                    var row = new PlotRow { name = $"{code} strain", code = code, detector = d, title = stage == MergerStage.Earth ? $"{code} strain: model + simulated noise, as {detectors[d].Name} measures it (response {answer:+0.00;-0.00}). White: the model." : $"{code} strain: model + simulated noise at {detectors[d].Name}. White: the model, its peak 1.", about = stage == MergerStage.Earth ? $"Model + simulated noise, as it measures it (response {answer:+0.00;-0.00}). White: the model." : "Model + simulated noise. White: the model.", xMin = from, xMax = to, yMax = 1.6f };
                     System.Func<double, double> model = t => answer * Binary.Strain(t - late) / peak;
                     var noise = Noise(detectors[d], from, to, d);
                     System.Func<double, double> data = t => model(t) + noise(t);
@@ -1134,7 +1176,7 @@ namespace Gwosc
             {
                 int mine = Mathf.Clamp(detector, 0, Rows.Count - 1);
                 var codes = new List<string>(); foreach (var r in Rows) codes.Add(r.name.Split(' ')[0]);
-                var all = new PlotRow { name = Rows[mine].name, title = $"{string.Join(", ", codes)} strain: {(HasData ? "recorded" : "model + simulated noise")}; {(HasData ? "template" : "model")} lighter.", xMin = Rows[0].xMin, xMax = Rows[0].xMax, merger = Rows[mine].merger, signal = Rows[mine].signal };
+                var all = new PlotRow { name = Rows[mine].name, code = "All", detector = Rows[mine].detector, recorded = Rows[mine].recorded, rate = Rows[mine].rate, about = (Rows[mine].recorded ? "Recorded" : "Model + simulated noise") + ", every observatory over another; models lighter.", title = $"{string.Join(", ", codes)} strain: {(HasData ? "recorded" : "model + simulated noise")}; {(HasData ? "template" : "model")} lighter.", xMin = Rows[0].xMin, xMax = Rows[0].xMax, merger = Rows[mine].merger, signal = Rows[mine].signal };
                 for (int i = 0; i < Rows.Count; i++)
                 {
                     all.yMax = Mathf.Max(all.yMax, Rows[i].yMax);
@@ -1208,7 +1250,8 @@ namespace Gwosc
             // (Where a window of q cycles still fits in the strip: 16 Hz at the least.)
             double LowFor(double q) => System.Math.Max(16.0, 2.0 * q / (2.0 * System.Math.PI * span));
             float high = preset.neutron ? 2048f : 1024f;
-            if (stage != MergerStage.Source && stage != MergerStage.Tones && HasData)
+            if (row.rate > 0) high = Mathf.Min(high, 0.45f * row.rate);
+            else if (stage != MergerStage.Source && stage != MergerStage.Tones && HasData)
             {
                 var c = row.curves[0];
                 high = Mathf.Min(high, 0.45f * (c.x.Length - 1) / Mathf.Max(1e-6f, c.x[c.x.Length - 1] - c.x[0]));
@@ -1287,13 +1330,13 @@ namespace Gwosc
         }
 
         /// <summary>A tone held: how quiet it is made, of what it would be, once its pitch hardly moves (the slow motion
-        /// about the merger, the ringing played slowly): -8 dB. A note held at the peak for seconds tires the ear where
+        /// about the merger, the ringing played slowly): -9 dB. A note held at the peak for seconds tires the ear where
         /// the same note swept by in a fifth of a second does not.</summary>
-        public const float HeldShare = 0.4f;
+        public const float HeldShare = 0.35f;
         /// <summary>The sweep, octaves a real second, from which a tone is heard as moving and is not made quieter.</summary>
         public const float SweepHeard = 0.5f;
-        /// <summary>How fast the held share follows: down over about two seconds, back in a fifth of one.</summary>
-        public const float HeldDown = 0.5f, HeldUp = 5f;
+        /// <summary>How fast the held share follows: down over about a second, back in a fifth of one.</summary>
+        public const float HeldDown = 1f, HeldUp = 5f;
 
         /// <summary>The share the tone is given at a sweep of so many octaves a real second (<see cref="HeldShare"/> to 1).</summary>
         public static float HeldTarget(float octavesASecond) => Mathf.Lerp(HeldShare, 1f, Mathf.Clamp01(octavesASecond / SweepHeard));
@@ -1314,8 +1357,9 @@ namespace Gwosc
         }
 
         /// <summary>How the loudness follows the strain: its share of the peak's to this power. (Followed as it is, the
-        /// start of a view was 10 dB under the peak, on the lowest notes, where the ear and the speakers hear least.)</summary>
-        public const float Follows = 0.5f;
+        /// start of a view was 10 dB under the peak, on the lowest notes, where the ear and the speakers hear least; at
+        /// 0.5 the merger still burst out of the rest, and hurt.)</summary>
+        public const float Follows = 0.35f;
 
         /// <summary>The sound's loudness at a time, against its peak's (0 to 1): the strain's share, to <see cref="Follows"/>.</summary>
         public float Envelope(double t) => Mathf.Pow(Mathf.Clamp01((float)(Binary.Amplitude(t) / Binary.PeakAmplitude)), Follows);
@@ -1339,7 +1383,7 @@ namespace Gwosc
             {
                 double t = from + i / (double)rate;
                 float heard = MergerTone.Heard(times * (float)Binary.Frequency(t));
-                float s = 0.9f * Envelope(t) * (float)System.Math.Cos(phase) * (heard > MergerTone.SoftAbove ? MergerTone.SoftAbove / heard : 1f);
+                float s = 0.9f * Envelope(t) * (float)System.Math.Cos(phase) * (heard > MergerTone.QuietAbove ? MergerTone.QuietAbove / heard : 1f);
                 phase += 2.0 * System.Math.PI * heard / rate;
                 data[i] = i < fade ? s * i / fade : s;   // (eased in: no click at the start)
             }
@@ -1348,7 +1392,7 @@ namespace Gwosc
 
         /// <summary>The loudest a sound played whole is ever made, of full scale (at volume 1, for the loudest event):
         /// more than the tone's, as its loudest moment lasts a few milliseconds.</summary>
-        public const float LoudestClip = 0.4f;
+        public const float LoudestClip = 0.2f;
         /// <summary>The signal to noise of the loudest event heard so far (GW250114, 78.6 in 2025): heard at the volume
         /// asked. Others are quieter by their signal to noise over it to <see cref="SnrPower"/> (6 dB from 8, the
         /// threshold of a detection, to 80), never under <see cref="QuietestShare"/>. (In proportion, as it was, GW150914
@@ -1384,8 +1428,121 @@ namespace Gwosc
             hushUntil = Time.unscaledTime + data.Length / (float)rate;
         }
 
+        /// <summary>The wave played once at its real speed: the first row heard with a recording (an observatory's, from
+        /// GWOSC or GW150914's), else the model's whole chirp.</summary>
+        public void HearOnce()
+        {
+            for (int i = 0; i < Rows.Count; i++)
+                if (Rows[i].detector >= 0 && Rows[i].code != "All" && RowHeard(i) && (Rows[i].recorded || cleaned.ContainsKey(Rows[i].code ?? ""))) { HearRow(i); return; }
+            Hear();
+        }
+
         /// <summary>The whole wave played once, at its real speed (the model, at the pitch it is heard at).</summary>
         public void Hear() => PlayOnce(preset.name, Sound(44100), 44100, SnrLoudness);
+
+        int hearingRow = -1;
+        /// <summary>The strip's row being heard now (<see cref="HearRow"/>), -1 for none.</summary>
+        public int HearingRow => speaker != null && speaker.isPlaying ? hearingRow : -1;
+
+        /// <summary>
+        /// One row of the strip heard, as what it shows: an observatory's recording from GWOSC (whitened and band-passed,
+        /// as it was, at its real speed and pitch: two seconds up to the merger for black holes, ten for neutron stars,
+        /// whose chirp is longer), GW150914's recorded strain, or else the model (its whole chirp, at the pitch it is heard at).
+        /// </summary>
+        public void HearRow(int i)
+        {
+            if (i < 0 || i >= Rows.Count) return;
+            var row = Rows[i];
+            string code = row.detector >= 0 && row.detector < detectors.Count ? detectors[row.detector].Code : null;
+            hearingRow = i;
+            if (code != null && cleaned.TryGetValue(code, out var real))
+            {
+                double before = preset.neutron ? 10.0 : 2.0, late = Arrival[row.detector];
+                var part = new List<float>();
+                for (int k = 0; k < real.x.Length; k++) if (real.x[k] >= late - before && real.x[k] <= late + 0.4) part.Add(real.y[k]);
+                if (part.Count < 2) return;
+                var data = part.ToArray();
+                // (Eased in and out over 50 ms: no click at either end.)
+                int fade = Mathf.Min(data.Length / 4, real.rate / 20);
+                for (int k = 0; k < fade; k++) { float e = k / (float)fade; data[k] *= e; data[data.Length - 1 - k] *= e; }
+                PlayOnce($"{preset.name} {code} recorded", data, real.rate, 1f);
+                return;
+            }
+            if (HasData && row.recorded && code != null)
+            {
+                int file = row.detector == 0 ? 1 : 0;   // (the fields hold Hanford then Livingston)
+                Read(recorded[file], out var x, out var y);
+                if (y.Length < 2) return;
+                float most = 1e-9f; foreach (float v in y) most = Mathf.Max(most, Mathf.Abs(v));
+                var data = new float[y.Length];
+                for (int k = 0; k < y.Length; k++) data[k] = 0.9f * y[k] / most;
+                PlayOnce($"{preset.name} {code} recorded", data, Mathf.RoundToInt((y.Length - 1) / (x[x.Length - 1] - x[0])), 1f);
+                return;
+            }
+            Hear();
+        }
+
+        // ---- The recordings from GWOSC ----------------------------------------------------------------------------------
+
+        readonly Dictionary<string, GwoscStrain.Cleaned> cleaned = new();
+        string cleanedFor;
+        Coroutine strainRoutine;
+        /// <summary>What is known of the recordings: being fetched, in use, or why the model is drawn instead.</summary>
+        public string StrainNote { get; private set; } = "";
+        /// <summary>Whether a detector's recording from GWOSC is in use (its code: "H1").</summary>
+        public bool Recorded(string code) => cleaned.ContainsKey(code);
+
+        // An event's recordings asked for once, as it is shown in Play (not GW150914, whose figure's data are here).
+        void RequestStrain()
+        {
+            if (!Application.isPlaying || !recordedStrain || HasData || preset.gps <= 0.0 || detectors.Count == 0) { if (cleanedFor != null && cleanedFor != preset.name) { cleaned.Clear(); cleanedFor = null; StrainNote = ""; } return; }
+            if (cleanedFor == preset.name) return;
+            if (strainRoutine != null) StopCoroutine(strainRoutine);
+            cleaned.Clear(); cleanedFor = preset.name; StrainNote = "";
+            strainRoutine = StartCoroutine(FetchStrain(preset.name));
+        }
+
+        System.Collections.IEnumerator FetchStrain(string name)
+        {
+            var codes = detectors.ConvertAll(d => d.Code);
+            Dictionary<string, string> urls = null;
+            yield return GwoscStrain.Locate(name, codes, say => StrainNote = say, found => urls = found);
+            if (cleanedFor != name) yield break;
+            if (urls == null) { StrainNote = "GWOSC did not answer: the model is drawn in simulated noise."; yield break; }
+            if (urls.Count == 0) { StrainNote = $"GWOSC has no 32 s strain files for {name}: the model is drawn in simulated noise."; yield break; }
+            var binary = Binary;
+            double gps = preset.gps;
+            bool ns = preset.neutron;
+            float low = binary.PeakFrequency < 150.0 ? 20f : 30f, high = Mathf.Clamp((float)binary.PeakFrequency * 1.5f, 300f, 1500f);
+            double modelFrom = -System.Math.Min(binary.TimeBefore(0.7 * low), 14.0);
+            double fitFrom = -System.Math.Min(binary.TimeBefore(System.Math.Max(low, 40.0)), 4.0), fitTo = System.Math.Max(0.01, 4.0 * binary.RingTime);
+            foreach (var code in codes)
+            {
+                if (!urls.TryGetValue(code, out var url)) continue;
+                byte[] bytes = null;
+                yield return GwoscStrain.Download(url, say => StrainNote = say, found => bytes = found);
+                if (cleanedFor != name) yield break;
+                if (bytes == null) { StrainNote = $"{code}: GWOSC's file could not be downloaded."; continue; }
+                int d = codes.IndexOf(code);
+                double arrival = Arrival[d];
+                string file = System.IO.Path.GetFileName(new System.Uri(url).AbsolutePath);
+                StrainNote = $"Whiten {code}'s recording...";
+                var work = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var raw = GwoscStrain.Read(bytes, file, out double start, out int rate);
+                    return GwoscStrain.Clean(code, file, raw, start, rate, gps, arrival,
+                        t => binary.Strain(t), t => binary.Amplitude(t) * System.Math.Sin(binary.Phase(t)), modelFrom, low, high,
+                        fitFrom, fitTo, 0.06, -14.0, 14.0);
+                });
+                while (!work.IsCompleted) yield return null;
+                if (cleanedFor != name) yield break;
+                if (work.IsFaulted || work.Result == null || work.Result.x.Length < 2) { StrainNote = $"{code}: GWOSC's file could not be read."; continue; }
+                cleaned[code] = work.Result;
+                StrainNote = $"Recorded strain from GWOSC: {string.Join(", ", cleaned.Keys)}.";
+                MakeRows();
+            }
+            strainRoutine = null;
+        }
 
         /// <summary>The recorded strain played once, as it was: GW150914 at Hanford, a fifth of a second, at its own
         /// pitch. (At the volume, with no share by the signal to noise: the recording's noise already tells it.)</summary>
@@ -1405,39 +1562,148 @@ namespace Gwosc
         void Sing()
         {
             if (!Application.isPlaying || Binary == null) return;
-            if (tone == null)
+            Voices();
+            while (voices.Count < Mathf.Max(1, wanted.Count))
             {
-                var go = new GameObject("Sound");
+                var go = new GameObject("Sound " + voices.Count);
                 go.transform.SetParent(transform, false);
-                tone = go.AddComponent<MergerTone>();
+                voices.Add(go.AddComponent<MergerTone>());
             }
-            double at = System.Math.Min(warp.Time, To);
-            if (stage == MergerStage.Detector) at -= Arrival[detector];
-            else if (stage == MergerStage.Earth) { double first = Arrival[0]; foreach (double a in Arrival) first = System.Math.Min(first, a); at -= first; }
             bool on = soundAsItPlays && playing && !Finished && Intro <= 0f && Time.unscaledTime >= hushUntil;
-            var (hertz, loudness) = SoundAt(at);
-            // Held in the slow motion, the tone eases down; swept, it is back at once.
-            float target = HeldTarget(Sweep(at, warp.Speed * pace)), dt = Time.unscaledDeltaTime;
+            double t = System.Math.Min(warp.Time, To);
+            // Held in the slow motion, the tones ease down; swept, they are back at once (from the first voice's sweep).
+            double first = wanted.Count > 0 ? t - wanted[0].late : t;
+            float target = HeldTarget(Sweep(first, warp.Speed * pace)), dt = Time.unscaledDeltaTime;
             held = Mathf.Lerp(held, target, 1f - Mathf.Exp(-(target < held ? HeldDown : HeldUp) * dt));
-            tone.Frequency = hertz;
-            tone.Loudness = on ? loudness * held : 0f;
+            // (Several at once share the loudness of one: two observatories in step would have been twice as loud.)
+            float sum = 0f; foreach (var w in wanted) sum += w.gain;
+            float share = 1f / Mathf.Max(1f, sum);
+            for (int k = 0; k < voices.Count; k++)
+            {
+                var voice = voices[k];
+                if (k >= wanted.Count) { voice.Loudness = 0f; continue; }
+                var (hertz, loudness) = SoundAt(t - wanted[k].late);
+                voice.Frequency = hertz;
+                voice.Pan = wanted.Count < 2 ? 0f : Mathf.Lerp(-0.7f, 0.7f, k / (float)(wanted.Count - 1));
+                voice.Loudness = on ? loudness * held * wanted[k].gain * share : 0f;
+            }
         }
 
-        /// <summary>The tone that follows the picture (null before the first frame of Play).</summary>
-        public MergerTone Tone_ => tone;
+        /// <summary>The tone that follows the picture (the first voice; null before the first frame of Play).</summary>
+        public MergerTone Tone_ => voices.Count > 0 ? voices[0] : null;
+
+        // ---- Waiting at the end of a view -------------------------------------------------------------------------------
+
+        float overSince = float.MaxValue, lastTouch = -1e6f;
+        Vector3 lastMouse;
+        /// <summary>The view is over and waits for the next one to be asked for (the bar's step on lit meanwhile).</summary>
+        public bool Waiting => Application.isPlaying && Finished && !loop && Intro <= 0f;
+        /// <summary>Seconds since the mouse or a key was last touched (an attract mode past <see cref="attractAfter"/>).</summary>
+        public float Untouched => Time.unscaledTime - lastTouch;
+
+        void Touched()
+        {
+            // (The mouse counted only over the picture: in the editor it is followed across the whole screen, and
+            // work in another window held the view for ever.)
+            var mouse = Input.mousePosition;
+            bool inside = mouse.x >= 0f && mouse.y >= 0f && mouse.x <= Screen.width && mouse.y <= Screen.height;
+            if ((inside && ((mouse - lastMouse).sqrMagnitude > 4f || Input.mouseScrollDelta.y != 0f)) || (Application.isFocused && Input.anyKey)) lastTouch = Time.unscaledTime;
+            lastMouse = mouse;
+        }
+
+        // ---- Which observatories are heard ------------------------------------------------------------------------------
+
+        readonly HashSet<string> silenced = new();
+        /// <summary>Whether an observatory is heard (its code: "H1"); all are, until one is silenced.</summary>
+        public bool Heard(string code) => code != null && !silenced.Contains(code);
+        /// <summary>The source's sound, in the Merger and Tones views (an observatory's is its code).</summary>
+        public const string SourceSound = "Source";
+        /// <summary>Whether a row of the strip is heard: its observatory, the source's sound, or for the row of them all, any.</summary>
+        public bool RowHeard(int i)
+        {
+            if (i < 0 || i >= Rows.Count) return false;
+            if (Rows[i].code == "All") { foreach (var d in detectors) if (Heard(d.Code)) return true; return false; }
+            return Heard(Rows[i].detector >= 0 ? Rows[i].code : SourceSound);
+        }
+        /// <summary>The sounds this view offers, each with its colour: every observatory's on the Earth, the one looked
+        /// through in the Interferometer view, else the source's (white). The strip's bar has a speaker for each.</summary>
+        public List<(string code, Color colour)> SoundChoices()
+        {
+            var list = new List<(string, Color)>();
+            if (stage == MergerStage.Earth) foreach (var d in detectors) list.Add((d.Code, ColourOf(d)));
+            else if (stage == MergerStage.Detector && detector >= 0 && detector < detectors.Count) list.Add((detectors[detector].Code, ColourOf(detectors[detector])));
+            else list.Add((SourceSound, Color.white));
+            return list;
+        }
+        /// <summary>A sound heard or silenced (an observatory's code, or <see cref="SourceSound"/>).</summary>
+        public void ToggleSound(string code) => SetHeard(code, !Heard(code));
+        /// <summary>A row of the strip heard or silenced (the row of them all: every observatory at once).</summary>
+        public void ToggleRow(int i)
+        {
+            if (i < 0 || i >= Rows.Count) return;
+            bool now = RowHeard(i);
+            if (Rows[i].code == "All") { foreach (var d in detectors) SetHeard(d.Code, !now); return; }
+            SetHeard(Rows[i].detector >= 0 ? Rows[i].code : SourceSound, !now);
+        }
+        /// <summary>An observatory heard or silenced (a click on it on the globe, or on its row).</summary>
+        public void ToggleDetector(int i) { if (i >= 0 && i < detectors.Count) SetHeard(detectors[i].Code, !Heard(detectors[i].Code)); }
+        void SetHeard(string code, bool on) { if (code == null) return; if (on) silenced.Remove(code); else silenced.Add(code); }
+
+        /// <summary>The observatory drawn nearest a point of the screen (pixels), within so many pixels, in the Earth view; -1 for none.</summary>
+        public int DetectorAt(Camera cam, Vector2 screen, float pixels)
+        {
+            if (stage != MergerStage.Earth || earthRoot == null || cam == null) return -1;
+            int best = -1; float near = pixels * pixels;
+            for (int i = 0; i < detectors.Count; i++)
+            {
+                if (!Faces(detectors[i].Up)) continue;
+                var p = cam.WorldToScreenPoint(earthRoot.transform.TransformPoint(detectors[i].Up * GlobeRadius));
+                if (p.z <= 0f) continue;
+                float d2 = ((Vector2)p - screen).sqrMagnitude;
+                if (d2 < near) { near = d2; best = i; }
+            }
+            return best;
+        }
+
+        // The voices heard now: each observatory heard, at its own time (the wave reaches it then), as loud as it
+        // answers the wave, and placed left to right; or the source's one voice.
+        readonly List<(double late, float gain, string code)> wanted = new();
+        void Voices()
+        {
+            wanted.Clear();
+            if (stage == MergerStage.Earth)
+            {
+                float most = 1e-3f;
+                for (int d = 0; d < detectors.Count; d++) if (IfoOn(d)) most = Mathf.Max(most, Mathf.Abs(Response(d)));
+                for (int d = 0; d < detectors.Count; d++)
+                    if (IfoOn(d) && Heard(detectors[d].Code)) wanted.Add((Arrival[d], Mathf.Max(0.25f, Mathf.Abs(Response(d)) / most), detectors[d].Code));
+            }
+            else if (stage == MergerStage.Detector)
+            {
+                if (detector >= 0 && detector < detectors.Count && Heard(detectors[detector].Code)) wanted.Add((Arrival[detector], 1f, detectors[detector].Code));
+            }
+            else
+            {
+                if (Heard(SourceSound)) wanted.Add((0.0, 1f, SourceSound));
+            }
+        }
 
         // ---- A frame ----------------------------------------------------------------------------------------------------
         void Update()
         {
             Rebuild();
+            if (Application.isPlaying) Touched();
+            if (!Waiting) overSince = float.MaxValue; else if (overSince == float.MaxValue) overSince = Time.unscaledTime;
             if (stage == MergerStage.Tones && Binary != null && ShownHash() != rowsShownHash) { MakeRows(); ToneView(); }
             if (Application.isPlaying && playing)
             {
                 if (Intro > 0f) Intro -= Time.unscaledDeltaTime;
                 else if (!Finished) { if (evenPace) warp.AdvanceEvenly(Time.unscaledDeltaTime * pace, EvenSpeed); else warp.Advance(Time.unscaledDeltaTime * pace); }
                 else if (loop) { skipIntro = true; Restart(); return; }
-                // (After the tones, the merger again: the story round and round. It stopped there.)
-                else if (autoAdvance) { Next(); return; }
+                // (After the tones, the merger again: the story round and round. It stopped there.) A view over is
+                // held while someone is there, and goes on once nobody has touched the mouse or the keys for a while:
+                // it went on at once, while the animation was being looked at.
+                else if (autoAdvance && Time.unscaledTime - overSince >= attractHold && Time.unscaledTime - lastTouch >= attractAfter) { Next(); return; }
             }
             Sing();
             Show();
@@ -1510,25 +1776,35 @@ namespace Gwosc
             sheetMaterial.SetVector("_BodyA", wellA);
             sheetMaterial.SetVector("_BodyB", wellB);
             sheetMaterial.SetFloat("_T", (float)t);
-            // The tones' sheets: in a row after the full wave's (read as a sum, a sign between each), or laid over it,
-            // each a little higher than the last and fainter, their names along its near edge.
+            // The tones: on the one sheet, added after the merger (the tones shown, each by its share of their loudness;
+            // their names side by side along its near edge, in their colours); or each on its own sheet in a row after
+            // the full wave's, read as a sum, a sign between each.
             if (ringing && overlaidLaid != tonesOverlaid) LayTones();
             int slot = 0, count = 0;
             foreach (var mode in planeModes) if (mode.shown) count++;
             float fundamental = toneModes != null && toneModes.Count > 0 && toneModes[0] != null ? Mathf.Max(1e-6f, toneModes[0].loudness) : 1f;
             Vector3 across = Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.right;
+            bool together = ringing && tonesOverlaid;
+            float loudness = 0f;
+            for (int i = 0; i < planeModes.Count && i < MaxSheetTones; i++) if (planeModes[i].shown) loudness += Mathf.Abs(planeModes[i].loudness);
+            for (int i = 0; i < MaxSheetTones; i++)
+            {
+                bool on = together && i < planeModes.Count && planeModes[i].shown && loudness > 0f;
+                sheetToneM[i] = i < planeModes.Count ? planeModes[i].m : 0f;
+                sheetToneGain[i] = on ? planeModes[i].loudness / loudness : 0f;
+            }
+            sheetMaterial.SetFloat("_ToneCount", together ? Mathf.Min(planeModes.Count, MaxSheetTones) : 0f);
+            sheetMaterial.SetFloatArray("_ToneM", sheetToneM);
+            sheetMaterial.SetFloatArray("_ToneGain", sheetToneGain);
             for (int i = 0; i < tonePlanes.Count; i++)
             {
                 if (tonePlanes[i] == null) continue;
                 var mode = planeModes[i];
                 bool shown = ringing && mode.shown;
-                tonePlanes[i].gameObject.SetActive(shown);
+                tonePlanes[i].gameObject.SetActive(shown && !tonesOverlaid);
                 if (!shown) continue;
                 slot++;
                 Color colour = ToneColour(toneModes.IndexOf(mode));
-                tonePlanes[i].localPosition = tonesOverlaid ? Vector3.up * (0.08f * slot) : RowStep * slot;
-                toneMats[i].SetColor("_Color", new Color(colour.r * 0.3f, colour.g * 0.3f, colour.b * 0.3f, tonesOverlaid ? 0.22f : 0.7f));
-                toneMats[i].SetFloat("_T", (float)t);
                 var tone = Binary.Tone(mode.l, mode.m, mode.n);
                 if (tonesOverlaid)
                 {
@@ -1537,11 +1813,14 @@ namespace Gwosc
                     Labels.Add((sourceRoot.transform.TransformPoint(at), $"{mode.Name}\n{tone.Frequency:0} Hz, {tone.DecayTime * 1000.0:0.0} ms\nx {mode.loudness / fundamental:0.##}", colour));
                     continue;
                 }
+                tonePlanes[i].localPosition = RowStep * slot;
+                toneMats[i].SetColor("_Color", new Color(colour.r * 0.3f, colour.g * 0.3f, colour.b * 0.3f, 0.7f));
+                toneMats[i].SetFloat("_T", (float)t);
                 Labels.Add((sourceRoot.transform.TransformPoint(tonePlanes[i].localPosition + NearEdge), $"{mode.Name}\n{tone.Frequency:0} Hz, decay {tone.DecayTime * 1000.0:0.0} ms\nx {mode.loudness / fundamental:0.##} of the fundamental", colour));
                 // (The sign before it: = after the full wave, + between tones.)
                 Labels.Add((sourceRoot.transform.TransformPoint(RowStep * (slot - 0.5f)), slot == 1 ? "=" : "+", Color.white));
             }
-            if (ringing) Labels.Add((sourceRoot.transform.TransformPoint(tonesOverlaid ? -NearEdge * 1.1f : NearEdge), tonesOverlaid ? "The full wave\nand its tones laid over it" : "The full wave\nthe tones added up", Color.white));
+            if (ringing) Labels.Add((sourceRoot.transform.TransformPoint(tonesOverlaid ? -NearEdge * 1.1f : NearEdge), tonesOverlaid ? (count > 0 ? "After the merger: the tones\nchosen, added on one sheet" : "No tone chosen:\nnothing rings after the merger") : "The full wave\nthe tones added up", Color.white));
             // (The sheet in its colour: dark where it is flat, lighter on the crests, darker in the troughs, pale lines.)
             Color c = sheetColour;
             sheetMaterial.SetColor("_Color", new Color(c.r * 0.3f, c.g * 0.3f, c.b * 0.3f, 0.85f));
@@ -1682,9 +1961,11 @@ namespace Gwosc
             for (int k = firstCrest; k <= hi && used + 1 < planes.Count; k += stride)
             {
                 double crest = Binary.Crest(k);
-                for (int half = 0; half < 2; half++)
+                // (The crest, then the trough half way to the next: wider across at a crest, taller at a trough. When
+                // only one crest in `stride` is drawn, its trough is not: a crest and its trough side by side, then a
+                // gap of several crests, read as two rings per wavelength at a wavelength that was not the wave's.)
+                for (int half = 0; half < (stride == 1 ? 2 : 1); half++)
                 {
-                    // (The crest, then the trough half way to the next: wider across at a crest, taller at a trough.)
                     double when = half == 0 ? crest : 0.5 * (crest + Binary.Crest(k + 1));
                     float loud = (float)(Binary.Amplitude(when) / Binary.PeakAmplitude);
                     if (loud < 0.02f) continue;
@@ -1703,6 +1984,16 @@ namespace Gwosc
                 }
             }
             for (int i = used; i < planes.Count; i++) planes[i].gameObject.SetActive(false);
+            // How far apart the crests are at the Earth (a wavelength, light's speed over the frequency): the rings'
+            // spacing, which is the plots' frequency in space. Said beside the rings, with how many crests a ring stands for.
+            double hertzHere = Binary.Frequency(t);
+            if (hertzHere > 0.0 && Binary.Amplitude(t) / Binary.PeakAmplitude > 0.02)
+            {
+                double km = GwBinary.LightKm / hertzHere;
+                string apart = km >= 1000.0 ? $"{km / 1000.0:0.0} thousand km" : $"{km:0} km";
+                string ringsAre = stride == 1 ? "A wide ring at each crest, a tall one at each trough" : $"One ring every {stride} crests (they are too close to draw all)";
+                Labels.Add((earthRoot.transform.TransformPoint(upward * (radius * 1.25f)), $"{ringsAre}\nCrests {apart} apart: light's speed / {hertzHere:0} Hz", new Color(0.85f, 0.86f, 0.88f)));
+            }
             // The ring on the ground at an observatory: each point moved by the wave there (stretched along `across`,
             // squeezed along `upward`, as much as the arms are) and kept on the ground (what can be measured there).
             void Ground(LineRenderer ring, GwDetector d, Color colour)
@@ -1741,6 +2032,7 @@ namespace Gwosc
                 // Its ring on the ground: in its colour, grey while it is put off.
                 Ground(rings[i], detectors[i], on ? ColourOf(detectors[i]) : IdleRing);
                 string text = !on ? $"{detectors[i].Name}: off" : hit && !DirectionAssumed ? $"{detectors[i].Name}  +{(Arrival[i] - first) * 1000.0:0.0} ms" : detectors[i].Name;
+                if (on && !Heard(detectors[i].Code)) text += "  (silent)";
                 if (Faces(detectors[i].Up)) Labels.Add((earthRoot.transform.TransformPoint(detectors[i].Up * (GlobeRadius * 1.1f)), text, on && hit ? ColourOf(detectors[i]) : new Color(0.8f, 0.8f, 0.8f, on ? 1f : 0.6f)));
             }
             foreach (var d in idle)

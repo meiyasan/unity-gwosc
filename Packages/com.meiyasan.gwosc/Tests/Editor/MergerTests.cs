@@ -170,6 +170,8 @@ namespace Gwosc.Tests
                 Assert.AreEqual(1 + 5, d.Rows[0].curves.Count);
                 int sheets = 0; foreach (var t in go.GetComponentsInChildren<Transform>(true)) if (t.name.StartsWith("Tone (")) sheets++;
                 Assert.AreEqual(5, sheets, "a sheet for each tone");
+                // (One sheet is the default now: the row of sheets first, to be seen from further.)
+                d.OverlayTones(false);
                 float far = d.ViewDistance;
                 d.Tone(1, false);
                 Assert.AreEqual(1 + 4, d.Rows[0].curves.Count, "a tone hidden is not added into the wave");
@@ -274,18 +276,18 @@ namespace Gwosc.Tests
                 Assert.AreEqual(block[1000], block[1001], "both channels alike");
                 // The loudness a share of the limit: half asked, half of it.
                 float loudest = 0f; foreach (float x in block) loudest = Mathf.Max(loudest, Mathf.Abs(x));
-                Assert.AreEqual(0.5f * MergerTone.Loudest, loudest, 0.01f, "0.5 was asked for");
+                Assert.AreEqual(MergerTone.Safe(0.5f, 440f), loudest, 0.005f, "0.5 was asked for (and 440 Hz made a little quieter)");
                 // Never loud enough to hurt: whatever is asked, no sample over the limit, and less as the pitch climbs.
-                Assert.LessOrEqual(MergerTone.Loudest, 0.35f, "a pure tone near full scale hurts");
+                Assert.LessOrEqual(MergerTone.Loudest, 0.15f, "a pure tone held near the merger hurts well under full scale");
                 tone.Loudness = 5f;
                 var full = new float[2 * 48000]; tone.Fill(full, 2, 48000);
                 loudest = 0f; for (int i = full.Length / 2; i < full.Length; i++) loudest = Mathf.Max(loudest, Mathf.Abs(full[i]));
                 Assert.LessOrEqual(loudest, MergerTone.Loudest + 1e-4f, "5 was asked for");
-                Assert.GreaterOrEqual(loudest, 0.98f * MergerTone.Loudest, "the whole volume reaches the limit");
+                Assert.GreaterOrEqual(loudest, 0.98f * MergerTone.Safe(1f, 440f), "the whole volume reaches the limit (at 440 Hz)");
                 tone.Frequency = 9000f; tone.Loudness = 5f;
                 var shrill = new float[2 * 48000]; tone.Fill(shrill, 2, 48000);
                 loudest = 0f; for (int i = shrill.Length / 2; i < shrill.Length; i++) loudest = Mathf.Max(loudest, Mathf.Abs(shrill[i]));
-                Assert.LessOrEqual(loudest, MergerTone.Loudest * MergerTone.SoftAbove / MergerTone.Highest + 1e-3f, "held to the highest and made quiet there");
+                Assert.LessOrEqual(loudest, MergerTone.Loudest * MergerTone.QuietAbove / MergerTone.Highest + 1e-3f, "held to the highest and made quiet there");
                 Assert.AreEqual(2 * (int)MergerTone.Highest / 2, Crossings(shrill, shrill.Length / 2, shrill.Length, 2), 60, "no higher than the highest");
                 tone.Loudness = 0f; var quiet = new float[2 * 48000]; tone.Fill(quiet, 2, 48000);
                 Assert.Less(Mathf.Abs(quiet[quiet.Length - 2]), 1e-4f);
@@ -353,21 +355,21 @@ namespace Gwosc.Tests
                 var d = go.AddComponent<MergerDirector>();
                 d.Set(MergerEvent.GW150914, MergerStage.Source);
                 // From the start of the view: above 100 Hz (it was 29 Hz, under what laptop speakers play) and at least
-                // a tenth of full scale (it was 0.03).
+                // a third of the loudest (it was a tenth of that).
                 var (hertz, loudness) = d.SoundAt(d.From);
                 float heard = MergerTone.Heard(hertz);
                 Assert.GreaterOrEqual(heard, 100f, $"the start of the view, {d.From:0.000} s");
-                Assert.GreaterOrEqual(MergerTone.Safe(loudness, heard), 0.1f, $"the start of the view, {d.From:0.000} s at {heard:0} Hz");
+                Assert.GreaterOrEqual(MergerTone.Safe(loudness, heard), 0.33f * MergerTone.Loudest, $"the start of the view, {d.From:0.000} s at {heard:0} Hz");
                 (hertz, loudness) = d.SoundAt(0.0);
                 float atPeak = MergerTone.Safe(loudness, MergerTone.Heard(hertz));
-                Assert.That(atPeak, Is.InRange(0.18f, MergerTone.Loudest), "the peak");
-                // Every event's peak at least 0.08 of full scale (it was 0.03 for the quietest; 0.09 before a high peak was
-                // made quieter from 500 Hz rather than 700, so as not to be shrill).
+                Assert.That(atPeak, Is.InRange(0.3f * MergerTone.Loudest, MergerTone.Loudest), "the peak (no louder than the start: it burst out and hurt)");
+                // Every event's peak at least a fifth of the loudest (the quietest, a neutron star and a black hole whose peak
+                // is heard high, where it is made quieter).
                 for (int i = 0; i < d.EventCount; i++)
                 {
                     d.PickAt(i);
                     (hertz, loudness) = d.SoundAt(0.0);
-                    Assert.GreaterOrEqual(MergerTone.Safe(loudness, MergerTone.Heard(hertz)), 0.08f, d.EventName);
+                    Assert.GreaterOrEqual(MergerTone.Safe(loudness, MergerTone.Heard(hertz)), 0.2f * MergerTone.Loudest, d.EventName);
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }
