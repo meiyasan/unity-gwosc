@@ -271,6 +271,23 @@ namespace Gwosc
             return true;
         }
 
+        // A collider's bounds, 3D or 2D, found by its type's name: the physics modules may not be in the project (a
+        // HUD-only game has neither), and naming Collider or Collider2D would then not compile.
+        static Bounds? ColliderBounds(GameObject go)
+        {
+            foreach (var c in go.GetComponentsInChildren<Component>())
+            {
+                if (c == null) continue;
+                for (var t = c.GetType(); t != null && t != typeof(Component); t = t.BaseType)
+                {
+                    if (t.FullName != "UnityEngine.Collider" && t.FullName != "UnityEngine.Collider2D") continue;
+                    if (t.GetProperty("bounds", BindingFlags.Public | BindingFlags.Instance)?.GetValue(c) is Bounds found) return found;
+                    break;
+                }
+            }
+            return null;
+        }
+
         // What a GameObject of the scene draws, on the screen: its renderers' bounds, else its collider's, else its place.
         Rect? Framed(string target, Camera cam)
         {
@@ -280,8 +297,7 @@ namespace Gwosc
             if (go == null) return null;
             Bounds? b = null;
             foreach (var r in go.GetComponentsInChildren<Renderer>()) { if (!r.enabled) continue; if (b == null) b = r.bounds; else { var x = b.Value; x.Encapsulate(r.bounds); b = x; } }
-            if (b == null && go.GetComponentInChildren<Collider>() is { } col) b = col.bounds;
-            if (b == null && go.GetComponentInChildren<Collider2D>() is { } col2) b = col2.bounds;
+            if (b == null) b = ColliderBounds(go);
             if (b == null) b = new Bounds(go.transform.position, Vector3.zero);
             var bb = b.Value; Vector2 min = new(float.MaxValue, float.MaxValue), max = new(float.MinValue, float.MinValue); bool any = false;
             for (int i = 0; i < 8; i++)
