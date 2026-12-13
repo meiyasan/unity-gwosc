@@ -28,7 +28,7 @@ namespace Gwosc
         VisualElement legend;
         // (The strip's side: what is shown, the story's caption over one line per row, a click on a line to hear that row.)
         VisualElement aside, asideRows, headTitle; string hearingShown = null;
-        VisualElement bar; Button pause, loop, names, slowButton, evenButton; readonly List<(Button button, string code)> speakers = new();
+        VisualElement bar; Button pause, loop, names, paceButton, slowButton, evenButton; readonly List<(Button button, string code)> speakers = new();
         Toggle namesToggle;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
         VisualElement ifoBar, spectro; Texture2D spectroShown;
@@ -135,12 +135,6 @@ namespace Gwosc
             strainButton = Btn("Strain", false, () => ShowQ(false)); strainButton.tooltip = "Show the strain against time";
             qButton = Btn("Q-transform", false, () => ShowQ(true)); qButton.tooltip = "Show the Q-transform: frequency against time";
             which.Add(strainButton); which.Add(qButton);
-            // The pace, the side menu's two buttons at hand on the strip, named as there: one lit, a press on the other
-            // changes it. (It was one icon, an hourglass or two arrows, read as a fast forward and not as a choice.)
-            var pace = El("seg"); head.Add(pace);
-            slowButton = Btn("Slow at merger", false, () => director.evenPace = false); slowButton.tooltip = "Slow down about the merger, so it is seen";
-            evenButton = Btn("Even speed", false, () => director.evenPace = true); evenButton.tooltip = "One speed through the whole view: the merger passes in a blink";
-            pace.Add(slowButton); pace.Add(evenButton);
             try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); plotsLeft = PlayerPrefs.GetFloat(LeftKey, plotsLeft); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; if (Application.isPlaying) sceneNames = PlayerPrefs.GetInt(NamesKey, sceneNames ? 1 : 0) == 1; } catch { }
             bar = El("seg"); head.Add(bar);
             // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
@@ -344,8 +338,8 @@ namespace Gwosc
             panel.Add(paceRow);
             // No slowing down: the clock keeps the speed the view starts with.
             var paces = El("preset-row");
-            paces.Add(Btn("Slow at the merger", !director.evenPace, () => director.evenPace = false));
-            paces.Add(Btn("Even speed", director.evenPace, () => director.evenPace = true));
+            paces.Add(slowButton = Btn("Slow at the merger", !director.evenPace, () => director.evenPace = false));
+            paces.Add(evenButton = Btn("Even speed", director.evenPace, () => director.evenPace = true));
             panel.Add(paces);
             // A time chosen by hand: a cursor over the view's span (zero is the peak).
             var seekRow = El("slider-row");
@@ -484,7 +478,7 @@ namespace Gwosc
         string Key()
         {
             int buttons = 0; for (int i = 0; i < director.EventCount; i++) if (director.ShownAt(i)) buttons++;
-            return $"{director.EventName}/{director.stage}/{director.detector}/{buttons}/{director.pitch}/{director.sheetColour}/{director.Fetched?.estimate}/{director.evenPace}/{director.From:0.####}/{director.To:0.####}/{ToneKey()}";
+            return $"{director.EventName}/{director.stage}/{director.detector}/{buttons}/{director.pitch}/{director.sheetColour}/{director.Fetched?.estimate}/{director.From:0.####}/{director.To:0.####}/{ToneKey()}";
         }
 
         // The bar over the plots, in icons: pause or play, the view again, round and round, the sound. (The next view
@@ -496,6 +490,11 @@ namespace Gwosc
             bar.Clear();
             pause = Icon("Pause or play (Space key)", () => { if (director.Finished) director.Restart(); else director.playing = !director.playing; }, (p, c, u) =>
             {
+            // The pace, the side menu's choice at hand: a turtle while the clock slows down about the merger, a
+            // lightning bolt at one speed through the view; a press, the other. (Two buttons named as the side menu's
+            // took the strip's width; before them an hourglass or two arrows read as a fast forward.)
+            paceButton = Icon(PaceTip, () => director.evenPace = !director.evenPace, (p, c, u) => { if (director.evenPace) Lightning(p, c, u); else Turtle(p, c, u); });
+            bar.Add(paceButton);
                 if (director.playing && !director.Finished) { Fill(p, c + new Vector2(-0.75f, -1f) * u, c + new Vector2(-0.2f, -1f) * u, c + new Vector2(-0.2f, 1f) * u, c + new Vector2(-0.75f, 1f) * u); Fill(p, c + new Vector2(0.2f, -1f) * u, c + new Vector2(0.75f, -1f) * u, c + new Vector2(0.75f, 1f) * u, c + new Vector2(0.2f, 1f) * u); }
                 else Fill(p, c + new Vector2(-0.7f, -1f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(-0.7f, 1f) * u);
             });
@@ -617,6 +616,31 @@ namespace Gwosc
 
         static void Speaker(HudPen p, Vector2 c, float u)
             => Fill(p, c + new Vector2(-1.2f, -0.4f) * u, c + new Vector2(-0.75f, -0.4f) * u, c + new Vector2(-0.2f, -0.95f) * u, c + new Vector2(-0.2f, 0.95f) * u, c + new Vector2(-0.75f, 0.4f) * u, c + new Vector2(-1.2f, 0.4f) * u);
+        string PaceTip => director.evenPace
+            ? "Even speed: one speed through the whole view, the merger passes in a blink. Press: slow down at the merger"
+            : "Slow at merger: the clock slows down about the merger, so it is seen. Press: one even speed";
+
+        // A turtle walking right: its shell a dome, its head, two legs and a tail; the shell's plates a dark arch. (As
+        // tall as the bar's other pictures: drawn round its own middle, a third larger.)
+        static void Turtle(HudPen p, Vector2 c, float u)
+        {
+            Vector2 At(float x, float y) => c + new Vector2(x + 0.05f, y - 0.07f) * (1.3f * u);
+            p.BeginPath(); p.Arc(At(-0.2f, 0.25f), 0.78f * 1.3f * u, 180f, 360f); p.ClosePath(); p.Fill();
+            Fill(p, At(0.45f, 0f), At(0.8f, -0.12f), At(0.8f, 0.22f), At(0.45f, 0.25f));
+            p.BeginPath(); p.Arc(At(0.88f, 0.02f), 0.27f * 1.3f * u, 0f, 360f); p.Fill();
+            Fill(p, At(-0.78f, 0.25f), At(-0.46f, 0.25f), At(-0.46f, 0.66f), At(-0.78f, 0.66f));
+            Fill(p, At(0.06f, 0.25f), At(0.38f, 0.25f), At(0.38f, 0.66f), At(0.06f, 0.66f));
+            Fill(p, At(-0.9f, 0.05f), At(-1.25f, 0.3f), At(-0.9f, 0.25f));
+            var ink = p.strokeColor; float w = p.lineWidth;
+            p.strokeColor = new Color(0.12f, 0.13f, 0.16f, 0.9f); p.lineWidth = Mathf.Max(1.6f, 0.13f * u);
+            p.BeginPath(); p.Arc(At(-0.2f, 0.25f), 0.42f * 1.3f * u, 200f, 340f); p.Stroke();
+            p.strokeColor = ink; p.lineWidth = w;
+        }
+
+        // A lightning bolt: a zigzag down from the top right.
+        static void Lightning(HudPen p, Vector2 c, float u)
+            => Fill(p, c + new Vector2(0.32f, -1.15f) * u, c + new Vector2(-0.62f, 0.18f) * u, c + new Vector2(-0.04f, 0.18f) * u, c + new Vector2(-0.32f, 1.15f) * u, c + new Vector2(0.66f, -0.22f) * u, c + new Vector2(0.08f, -0.22f) * u);
+
 
         Button Btn(string text, bool on, Action click)
         {
@@ -992,8 +1016,9 @@ namespace Gwosc
             {
                 barShown = barNow;
                 loop.EnableInClassList("on", director.loop);
-                slowButton.EnableInClassList("on", !director.evenPace);
-                evenButton.EnableInClassList("on", director.evenPace);
+                // (The pace changed in place, here and in the side menu: the whole HUD built again for it flickered.)
+                paceButton.tooltip = PaceTip; paceButton.MarkDirtyRepaint();
+                slowButton?.EnableInClassList("on", !director.evenPace); evenButton?.EnableInClassList("on", director.evenPace);
                 names?.EnableInClassList("on", sceneNames);
                 pause.MarkDirtyRepaint(); loop.MarkDirtyRepaint();
             }
