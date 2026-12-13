@@ -1113,7 +1113,17 @@ namespace Gwosc
             float wheel = over ? 0f : Input.mouseScrollDelta.y;
             // (Out as far as 120 units for any event: a small pair is seen from close at first, and can be
             // backed away from until the whole sheet is in view, as a large pair's.)
-            if (wheel != 0f) zoom = Mathf.Clamp(zoom * Mathf.Pow(0.9f, wheel), 0.15f, Mathf.Max(4f, 120f / Mathf.Max(1f, director.ViewDistance)));
+            // Toward where the mouse points, not the view's middle: the camera goes along the line from it through
+            // the mouse, so what is under the mouse stays there. (It went to the middle whatever was pointed at.)
+            Vector3? zoomedTo = null;
+            if (wheel != 0f)
+            {
+                float was = zoom;
+                zoom = Mathf.Clamp(zoom * Mathf.Pow(0.9f, wheel), 0.15f, Mathf.Max(4f, 120f / Mathf.Max(1f, director.ViewDistance)));
+                var ray = cam.ScreenPointToRay(pointer);
+                float facing = Vector3.Dot(ray.direction, cam.transform.forward);
+                if (zoom != was && facing > 0.05f) zoomedTo = ray.origin + ray.direction * (director.ViewDistance * was / facing * (1f - zoom / was));
+            }
             snap.Apply(director.ViewYaw + yaw, director.ViewPitch + pitch, out float shownYaw, out float shownPitch);
             var rot = Quaternion.Euler(shownPitch, shownYaw, 0f);
             // (The plots cover the bottom and the panel the left: the view's centre is drawn a little up and right of the screen's.)
@@ -1123,7 +1133,9 @@ namespace Gwosc
             tourAside = Mathf.MoveTowards(tourAside, tour != null && tour.Learning && tour.panelOpen ? 1f : 0f, Time.unscaledDeltaTime * 2.5f);
             float aside = Mathf.Max(SimHudBar.Aside, Mathf.SmoothStep(0f, 1f, tourAside));
             Vector3 centre = director.transform.TransformPoint(director.ViewTarget) + slide - rot * Vector3.right * (distance * 0.1f * aside) - rot * Vector3.up * (distance * 0.12f);
-            cam.transform.SetPositionAndRotation(centre - rot * Vector3.forward * distance, rot);
+            Vector3 eye = centre - rot * Vector3.forward * distance;
+            if (zoomedTo is Vector3 to) { slide += to - eye; eye = to; }
+            cam.transform.SetPositionAndRotation(eye, rot);
             placeTags = true;
         }
 
