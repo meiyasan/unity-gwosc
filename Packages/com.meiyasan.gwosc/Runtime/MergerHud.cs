@@ -8,8 +8,9 @@ namespace Gwosc
     /// <summary>
     /// The merger's panel, plots and view: the event and the view chosen, the clock's speed and time read out (so the
     /// slow motion is seen to be meant), the strain drawn as the clock passes it, names on what is shown, and the
-    /// camera: a drag turns it round the view's centre (caught by the straight views of <see cref="snap"/>), the wheel
-    /// brings it nearer, Move slides it. Tab hides the panels.
+    /// camera: a drag turns it round what is shown, the Earth, the pair or the detector, wherever it was slid to on the
+    /// screen (caught by the straight views of <see cref="snap"/>), the wheel brings it nearer to what is under the
+    /// mouse, Move slides it. Tab hides the panels.
     /// </summary>
     [RequireComponent(typeof(UIDocument)), ExecuteAlways]
     public class MergerHud : MonoBehaviour, ISimHud, ISimView
@@ -57,7 +58,11 @@ namespace Gwosc
         readonly List<Label> tags = new(), rowTitles = new(), signs = new();
         int rowsShown = -1;
         float yaw, pitch, zoom = 1f;
-        Vector3 slide, lastPointer;
+        // (The view slid, in the camera's own frame (right, up): the drag turns the camera round what is shown, the
+        // Earth, the pair, the detector, and it keeps where it was slid to on the screen. Kept in the world, it moved
+        // the centre the drag turns round off what is shown, and the Earth swung across the screen and out of it.)
+        Vector2 slide;
+        Vector3 lastPointer;
 
         /// <summary>A catalogue's name as read: "GWTC-3-confident" is "GWTC-3 (confident)", "O4_Discovery_Papers" is "O4 Discovery Papers".</summary>
         public static string Readable(string catalogue)
@@ -703,7 +708,7 @@ namespace Gwosc
         }
 
         /// <summary>The view put back where each stage is best seen from (the bar's camera button).</summary>
-        public void BestView() { yaw = pitch = 0f; zoom = 1f; slide = Vector3.zero; }
+        public void BestView() { yaw = pitch = 0f; zoom = 1f; slide = Vector2.zero; }
 
         /// <summary>The time of the event a place across the strip stands for, in seconds from the peak (the first
         /// row's own span of time, the clock's time where the pen is).</summary>
@@ -1052,7 +1057,7 @@ namespace Gwosc
         void Update()
         {
             if (director == null || screen == null) return;
-            if (shown != Key()) { yaw = pitch = 0f; zoom = 1f; slide = Vector3.zero; Build(); }
+            if (shown != Key()) { yaw = pitch = 0f; zoom = 1f; slide = Vector2.zero; Build(); }
             string barNow = $"{director.playing}/{director.Finished}/{director.autoAdvance}/{director.evenPace}/{sceneNames}";
             if (barNow != barShown)
             {
@@ -1123,20 +1128,17 @@ namespace Gwosc
             // observatory may be seen from any side.)
             bool sheet = director.stage == MergerStage.Source || director.stage == MergerStage.Tones;
             pitch = Mathf.Clamp(pitch - turn.y * 0.3f, (sheet ? 4f : -90f) - director.ViewPitch, (sheet ? 89f : 90f) - director.ViewPitch);
-            if (slid != Vector2.zero) slide -= cam.transform.rotation * (Vector3)(slid * SimViewTools.WorldPerPixel(cam, director.ViewTarget + slide));
+            Vector3 target = director.transform.TransformPoint(director.ViewTarget);
+            if (slid != Vector2.zero) slide -= slid * SimViewTools.WorldPerPixel(cam, target);
             float wheel = over ? 0f : Input.mouseScrollDelta.y;
             // (Out as far as 120 units for any event: a small pair is seen from close at first, and can be
             // backed away from until the whole sheet is in view, as a large pair's.)
-            // Toward where the mouse points, not the view's middle: the camera goes along the line from it through
-            // the mouse, so what is under the mouse stays there. (It went to the middle whatever was pointed at.)
-            Vector3? zoomedTo = null;
+            float zoomWas = zoom;
+            Vector3 along = Vector3.zero;
             if (wheel != 0f)
             {
-                float was = zoom;
                 zoom = Mathf.Clamp(zoom * Mathf.Pow(0.9f, wheel), 0.15f, Mathf.Max(4f, 120f / Mathf.Max(1f, director.ViewDistance)));
-                var ray = cam.ScreenPointToRay(pointer);
-                float facing = Vector3.Dot(ray.direction, cam.transform.forward);
-                if (zoom != was && facing > 0.05f) zoomedTo = ray.origin + ray.direction * (director.ViewDistance * was / facing * (1f - zoom / was));
+                along = cam.transform.InverseTransformDirection(cam.ScreenPointToRay(pointer).direction);
             }
             snap.Apply(director.ViewYaw + yaw, director.ViewPitch + pitch, out float shownYaw, out float shownPitch);
             var rot = Quaternion.Euler(shownPitch, shownYaw, 0f);
@@ -1146,9 +1148,16 @@ namespace Gwosc
             var tour = MergerTour.Current;
             tourAside = Mathf.MoveTowards(tourAside, tour != null && tour.Learning && tour.panelOpen ? 1f : 0f, Time.unscaledDeltaTime * 2.5f);
             float aside = Mathf.Max(SimHudBar.Aside, Mathf.SmoothStep(0f, 1f, tourAside));
-            Vector3 centre = director.transform.TransformPoint(director.ViewTarget) + slide - rot * Vector3.right * (distance * 0.1f * aside) - rot * Vector3.up * (distance * 0.12f);
+            // Toward where the mouse points, not the view's middle: the view's centre slides by as much as the camera
+            // comes nearer times the pointer's slope off its axis, so what is under the mouse, in the plane of what is
+            // looked at, stays there (less the centre's own offset from what is shown, which goes with the distance).
+            // (The line from the camera through the mouse was taken from the near plane: each notch, most of all a
+            // trackpad's many, carried the centre on past what is shown.)
+            if (zoom != zoomWas && along.z > 0.05f)
+                slide += (new Vector2(along.x, along.y) / along.z - new Vector2(0.1f * aside, 0.12f)) * (director.ViewDistance * (zoomWas - zoom));
+            // (What is shown stays where it was slid to on the screen, whichever way the camera turns round it.)
+            Vector3 centre = target + rot * new Vector3(slide.x - distance * 0.1f * aside, slide.y - distance * 0.12f, 0f);
             Vector3 eye = centre - rot * Vector3.forward * distance;
-            if (zoomedTo is Vector3 to) { slide += to - eye; eye = to; }
             cam.transform.SetPositionAndRotation(eye, rot);
             placeTags = true;
         }
