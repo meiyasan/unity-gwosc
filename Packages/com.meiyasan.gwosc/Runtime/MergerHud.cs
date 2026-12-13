@@ -140,13 +140,13 @@ namespace Gwosc
             // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
             spectro = El("spectro");
             PanelSvg.Paint(spectro, DrawSpectro);
-            spectro.tooltip = "Q-transform of the strip below (frequency up, on a log scale). Click or drag: go to that moment and pause";
+            spectro.tooltip = "Q-transform of the strip below (frequency up, on a log scale). Click or drag: go to that moment and pause; double click: play on from there (Space: pause or play)";
             Scrubbable(spectro);
             Transport();
             canvas = El("canvas");
             PanelSvg.Paint(canvas, Draw);
             // A click or a drag on the strip puts the clock there: back to any moment, or on.
-            canvas.tooltip = "Click or drag: go to that moment and pause";
+            canvas.tooltip = "Click or drag: go to that moment and pause; double click: play on from there (Space: pause or play)";
             Scrubbable(canvas);
             legend = El("legend-line"); legend.pickingMode = PickingMode.Ignore; legend.style.top = 0; canvas.Add(legend);
             // The side: the caption, what the recordings are, and a line for each row (a click: hear that row).
@@ -746,12 +746,24 @@ namespace Gwosc
         // Q-transform above it alike); Play (or Space) goes on from there.
         void Scrubbable(VisualElement e)
         {
-            e.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; scrubbing = true; director.playing = false; e.CapturePointer(ev.pointerId); Scrub(e.WorldToLocal(ev.position).x - e.contentRect.x, e.contentRect.width); ev.StopPropagation(); });
+            e.RegisterCallback<PointerDownEvent>(ev =>
+            {
+                if (ev.button != 0) return;
+                float x = e.WorldToLocal(ev.position).x - e.contentRect.x;
+                // A double click where the first was: from there, playing again (the first put the clock there and
+                // paused it). Space pauses and plays too.
+                if (ev.clickCount >= 2 && Mathf.Abs(x - pressedAt) < 8f) { Scrub(x, e.contentRect.width); director.playing = true; pressedAt = float.NaN; ev.StopPropagation(); return; }
+                pressedAt = x;
+                scrubbing = true; director.playing = false; e.CapturePointer(ev.pointerId); Scrub(x, e.contentRect.width); ev.StopPropagation();
+            });
             // (Measured on the element itself: a press on one of its labels has the label's own position.)
             e.RegisterCallback<PointerMoveEvent>(ev => { if (scrubbing) Scrub(e.WorldToLocal(ev.position).x - e.contentRect.x, e.contentRect.width); });
             e.RegisterCallback<PointerUpEvent>(ev => { if (!scrubbing) return; scrubbing = false; e.ReleasePointer(ev.pointerId); });
             e.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
         }
+
+        // (Where the last press on a strip was, to tell a double click there.)
+        float pressedAt = float.NaN;
 
         // The Q-transform's picture, its frequencies named on the left, made again when the strips are.
         void Spectro()
