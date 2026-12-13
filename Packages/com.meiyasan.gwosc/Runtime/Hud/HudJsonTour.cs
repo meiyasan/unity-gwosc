@@ -171,7 +171,7 @@ namespace Gwosc
             }
             foreach (var d in file.steps)
             {
-                var s = new TourStep(d.title, d.shortTitle, string.IsNullOrEmpty(d.code) ? null : d.code, d.bullets ?? Array.Empty<string>()) { Seconds = d.seconds, View = string.IsNullOrEmpty(d.view) ? null : d.view, At = d.at };
+                var s = new TourStep(d.title, d.shortTitle, string.IsNullOrEmpty(d.code) ? null : d.code, d.bullets ?? Array.Empty<string>()) { Seconds = d.seconds, View = string.IsNullOrEmpty(d.view) ? null : d.view, At = d.at, File = d.file };
                 var sliders = new List<TourSlider>();
                 foreach (var sd in d.sliders ?? Array.Empty<TourSliderData>())
                 {

@@ -103,6 +103,11 @@ namespace Gwosc
         public string[] Bullets;
         /// <summary>Code shown under the bullets (none: null).</summary>
         public string Code;
+        /// <summary>The file the code is from, a project path ("Assets/Lesson/Lesson.shader"), and after a '#' a text
+        /// of the line to open it at ("Assets/Lesson/Lesson.shader#float sdCircle"); without one, the line holding the
+        /// code's first line. In the editor the step's code opens there, in the script editor (none: shown in the
+        /// panel).</summary>
+        public string File;
         /// <summary>How long it lasts when the tour plays by itself, in seconds.</summary>
         public float Seconds;
         /// <summary>How long the step lasts: its own <see cref="Seconds"/>, or as long as its text takes to read
@@ -215,7 +220,9 @@ namespace Gwosc
         [Tooltip("How wide the step's panel is, in points.")] [Range(280f, 900f)] public float panelWidth = 540f;
         [Tooltip("The step's panel is open (off: folded away, only its \"i\" tab shown; the tab opens and closes it).")]
         public bool panelOpen = true;
-        [Tooltip("The HUD's one colour: the step shown, the bullet being read (bouncing), the time cursor, the tab's i.")]
+        [Tooltip("The step's code shown under its points from the start (off: folded, a \"Show the code\" line opens it).")]
+        public bool codeOpen;
+        [Tooltip("The HUD's one colour: the step shown and its time filling its button, the bullet being read (bouncing), the tab's i.")]
         public Color accent = new(0.95f, 0.76f, 0.31f);
         [Tooltip("Outreach (the tour on a screen at a show, a museum, an open day): shown even behind Learn, and playing from the start. Every tour waits at the end of a step while someone is there and goes on by itself once nobody is (see Idle Seconds).")]
         public bool outreach;
@@ -480,10 +487,14 @@ namespace Gwosc
         /// <summary>The timeline.</summary>
         public VisualElement Timeline => timeline;
 
-        VisualElement root, panel, bullets, timeline, buttons, markRow, track, trackFill;
+        VisualElement root, panel, bullets, timeline, buttons, markRow;
         bool across;
         readonly List<(VisualElement row, VisualElement dot)> bulletRows = new();
-        Label count, title, code;
+        Label count, title, code, codeSwitch;
+        // Each step's button: its fill (the step's time run, the accent), the labels over the fill (dark), its ring
+        // and its points' ticks.
+        readonly List<(VisualElement fill, VisualElement inner, VisualElement over)> markParts = new();
+        int pressedMark = -1, hoverTick = -1; float pressedX; bool dragged;
         Button tab;
         VisualElement holder, controls;
         // (The frames the panel and the timeline sit in: their padding keeps them clear of the scene's HUD.)
@@ -603,11 +614,25 @@ namespace Gwosc
             title = new Label(); title.style.fontSize = 30; title.style.unityFontStyleAndWeight = FontStyle.Bold; title.style.whiteSpace = WhiteSpace.Normal; title.style.color = Ink;
             title.style.marginTop = 2; title.style.marginBottom = 14;
             bullets = new VisualElement();
+            // The code, folded under a line that opens it: few read it, and a block of it took the panel's foot.
+            codeSwitch = new Label(); var ws = codeSwitch.style;
+            ws.fontSize = 14; ws.color = Muted; ws.marginTop = 6; ws.unityFontStyleAndWeight = FontStyle.Bold; Pad(ws, 0f, 0f);
+            // (In the editor, with the file the code is from: opened there, in the script editor, at its line; Alt:
+            // shown here.)
+            codeSwitch.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button != 0) return;
+                e.StopPropagation();
+                if (!e.altKey && !codeOpen && at < Shown.Count && OpenCode(Shown[at])) return;
+                codeOpen = !codeOpen; Refresh();
+            });
+            codeSwitch.RegisterCallback<PointerEnterEvent>(_ => codeSwitch.style.color = Accent);
+            codeSwitch.RegisterCallback<PointerLeaveEvent>(_ => codeSwitch.style.color = Muted);
             code = new Label(); var cs = code.style;
             cs.fontSize = 15; cs.whiteSpace = WhiteSpace.Normal; cs.color = new Color(0.81f, 0.89f, 1f); Box(cs, new Color(0f, 0f, 0f, 0.45f), 8f); Pad(cs, 10f, 12f);
             cs.marginTop = 10; cs.marginBottom = 4;
             controls = new VisualElement();
-            panel.Add(count); panel.Add(title); panel.Add(bullets); panel.Add(code); panel.Add(controls);
+            panel.Add(count); panel.Add(title); panel.Add(bullets); panel.Add(controls); panel.Add(codeSwitch); panel.Add(code);
             // The panel with its tab, an "i" on its side toward the middle of the screen (under or over it when the
             // panel is in the middle column): a click folds the panel away, leaving the tab, and opens it again.
             int column = ScreenPlaces.Column(panelPlace), panelRow = ScreenPlaces.Row(panelPlace);
@@ -659,8 +684,8 @@ namespace Gwosc
             var ts = timeline.style;
             ts.flexDirection = across ? FlexDirection.Row : FlexDirection.Column; ts.alignItems = Align.Center;
             ts.maxWidth = Length.Percent(100f); ts.flexShrink = 0;
-            // (Easy to find: nearly opaque, an edge in the accent, room round its marks and under them for the cursor.)
-            Box(ts, new Color(Back.r, Back.g, Back.b, 0.97f), 18f); Pad(ts, 16f, 18f); ts.paddingBottom = 30f;
+            // (Easy to find: nearly opaque, an edge in the accent, room round its marks.)
+            Box(ts, new Color(Back.r, Back.g, Back.b, 0.97f), 18f); Pad(ts, 16f, 18f);
             ts.borderLeftWidth = ts.borderRightWidth = ts.borderTopWidth = ts.borderBottomWidth = 2;
             ts.borderLeftColor = ts.borderRightColor = ts.borderTopColor = ts.borderBottomColor = new Color(accent.r, accent.g, accent.b, 0.55f);
             buttons = new VisualElement(); buttons.style.flexDirection = FlexDirection.Row; buttons.style.alignItems = Align.Center;
@@ -686,76 +711,203 @@ namespace Gwosc
             HudMovable.Attach(timeline, $"{HudMovable.Key}.{gameObject.scene.name}.{GetType().Name}.timeline", null, null, true);
             timeline.Add(buttons);
             var row = new VisualElement(); row.style.flexDirection = across ? FlexDirection.Row : FlexDirection.Column; row.style.flexWrap = Wrap.Wrap; row.style.justifyContent = Justify.Center;
+            markParts.Clear();
             for (int i = 0; i < Shown.Count; i++)
             {
                 int to = i;
-                var b = new Button(() => Go(to)) { focusable = false, tooltip = Shown[i].Title, text = "" };
+                // (Its own pointer: a click restarts the step, a drag goes through the steps' time; no Clickable,
+                // which would restart the step at the end of a drag that ended on it.)
+                var b = new Button { focusable = false, tooltip = $"{Shown[i].Title}\nClick: this step from its start; on a tick at its foot, that point. Drag along the steps: through their time, held at each point.", text = "" };
+                b.clickable = null;
                 var bs = b.style;
                 bs.width = across ? 96 : 150; bs.height = across ? 62 : 40; bs.marginLeft = bs.marginRight = 5; bs.marginTop = bs.marginBottom = across ? 0 : 2;
-                Pad(bs, 4f, 4f); bs.paddingBottom = 8;
                 bs.borderLeftWidth = bs.borderRightWidth = bs.borderTopWidth = bs.borderBottomWidth = 0;
-                bs.borderTopLeftRadius = bs.borderTopRightRadius = bs.borderBottomLeftRadius = bs.borderBottomRightRadius = 10;
-                bs.alignItems = Align.Center; bs.justifyContent = Justify.Center; bs.flexDirection = across ? FlexDirection.Column : FlexDirection.Row;
-                var n = new Label((i + 1).ToString()) { pickingMode = PickingMode.Ignore };
-                n.style.fontSize = 19; n.style.unityFontStyleAndWeight = FontStyle.Bold; Pad(n.style, 0f, 0f); n.style.marginLeft = n.style.marginRight = across ? 0 : 6;
-                var s = new Label(Shown[i].Short) { pickingMode = PickingMode.Ignore };
-                s.style.fontSize = 12; s.style.whiteSpace = WhiteSpace.NoWrap; s.style.overflow = Overflow.Hidden; s.style.textOverflow = TextOverflow.Ellipsis; s.style.maxWidth = Length.Percent(100f); s.style.unityTextAlign = TextAnchor.MiddleCenter; Pad(s.style, 0f, 0f);
-                b.Add(n); b.Add(s);
-                row.Add(b); marks.Add(b);
+                Rounded(bs, 10f); bs.overflow = Overflow.Hidden;
+                Lay(bs);
+                AddLabels(b, i, Ink);
+                // The fill: from the left as far as the step's time has run, the same labels over it in the dark ink
+                // (cut by the fill's edge, so the number reads on either side of it).
+                var fill = new VisualElement { pickingMode = PickingMode.Ignore };
+                var fs = fill.style; fs.position = Position.Absolute; fs.left = 0; fs.top = 0; fs.bottom = 0; fs.width = 0; fs.overflow = Overflow.Hidden; fs.backgroundColor = Accent;
+                var inner = new VisualElement { pickingMode = PickingMode.Ignore };
+                var ns = inner.style; ns.position = Position.Absolute; ns.left = 0; ns.top = 0; ns.bottom = 0; ns.width = bs.width; Lay(ns);
+                AddLabels(inner, i, Dark);
+                fill.Add(inner); b.Add(fill);
+                // Over it all: the ring of the step shown and the ticks where its points begin.
+                var over = new VisualElement { pickingMode = PickingMode.Ignore };
+                var vs = over.style; vs.position = Position.Absolute; vs.left = 0; vs.top = 0; vs.right = 0; vs.bottom = 0; Rounded(vs, 10f);
+                vs.borderLeftColor = vs.borderRightColor = vs.borderTopColor = vs.borderBottomColor = Accent;
+                over.generateVisualContent += ctx => Ticks(ctx.painter2D, over.contentRect, to);
+                b.Add(over);
+                b.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    pressedMark = to; pressedX = e.position.x; dragged = false; b.CapturePointer(e.pointerId); e.StopPropagation();
+                });
+                b.RegisterCallback<PointerMoveEvent>(e =>
+                {
+                    // (Over a tick: it stands out, to be clicked.)
+                    int under = pressedMark < 0 ? TickAt(to, e.position) : -1;
+                    if (under != hoverTick && to == at) { hoverTick = under; markParts[to].over.MarkDirtyRepaint(); }
+                    if (pressedMark != to || !b.HasPointerCapture(e.pointerId)) return;
+                    if (!dragged && Mathf.Abs(e.position.x - pressedX) < 6f) return;
+                    dragged = true; scrubbing = true; ScrubTo(e.position); e.StopPropagation();
+                });
+                b.RegisterCallback<PointerUpEvent>(e =>
+                {
+                    if (pressedMark != to) return;
+                    if (b.HasPointerCapture(e.pointerId)) b.ReleasePointer(e.pointerId);
+                    bool click = !dragged;
+                    pressedMark = -1; dragged = false; scrubbing = false;
+                    // A click on a tick at the foot of the step shown: that point, playing. Elsewhere: that step again
+                    // from its start, playing (with the scene's view, when it follows one).
+                    int tick = click ? TickAt(to, e.position) : -1;
+                    if (tick > 0) { SeekPart(PointStarts[tick] + 0.002f); Playing = true; }
+                    else if (click) { Go(to); if (Follows) Clock.Seek(0f); Playing = true; }
+                    e.StopPropagation();
+                });
+                b.RegisterCallback<PointerCaptureOutEvent>(_ => { if (pressedMark == to) { pressedMark = -1; dragged = false; scrubbing = false; } });
+                b.RegisterCallback<PointerLeaveEvent>(_ => { if (hoverTick >= 0 && to == at) { hoverTick = -1; markParts[to].over.MarkDirtyRepaint(); } });
+                row.Add(b); marks.Add(b); markParts.Add((fill, inner, over));
             }
             timeline.Add(row);
             markRow = row;
-            // The time cursor: along the marks' foot, through each step's mark as its time runs and on to the next.
-            track = new VisualElement { pickingMode = PickingMode.Ignore };
-            var ks = track.style;
-            ks.position = Position.Absolute; ks.height = 6; ks.bottom = 11; ks.backgroundColor = new Color(1f, 1f, 1f, 0.16f);
-            ks.borderTopLeftRadius = ks.borderTopRightRadius = ks.borderBottomLeftRadius = ks.borderBottomRightRadius = 3;
-            trackFill = new VisualElement { pickingMode = PickingMode.Ignore };
-            var fs = trackFill.style;
-            fs.position = Position.Absolute; fs.left = 0; fs.top = 0; fs.bottom = 0; fs.backgroundColor = Accent;
-            fs.borderTopLeftRadius = fs.borderTopRightRadius = fs.borderBottomLeftRadius = fs.borderBottomRightRadius = 3;
-            var knob = new VisualElement { pickingMode = PickingMode.Ignore, name = "knob" };
-            var kn = knob.style;
-            kn.position = Position.Absolute; kn.width = kn.height = 16; kn.top = -5; kn.right = -8; kn.backgroundColor = Ink;
-            kn.borderTopLeftRadius = kn.borderTopRightRadius = kn.borderBottomLeftRadius = kn.borderBottomRightRadius = 8;
-            trackFill.Add(knob);
-            track.Add(trackFill);
-            // The cursor is held and dragged along the steps: back and on through their time (a step's movement
-            // follows it: Tick is given the time the cursor says).
-            var scrub = new VisualElement { name = "hud-tour-scrub", tooltip = "Drag: back and on through the steps' time" };
-            var sc = scrub.style; sc.position = Position.Absolute; sc.left = 0; sc.right = 0; sc.top = -10; sc.bottom = -9;
-            scrub.RegisterCallback<PointerDownEvent>(e =>
-            {
-                if (e.button != 0) return;
-                scrubbing = true; scrub.CapturePointer(e.pointerId); ScrubTo(e.position.x); e.StopPropagation();
-            });
-            scrub.RegisterCallback<PointerMoveEvent>(e => { if (scrubbing && scrub.HasPointerCapture(e.pointerId)) { ScrubTo(e.position.x); e.StopPropagation(); } });
-            scrub.RegisterCallback<PointerUpEvent>(e => { if (!scrubbing) return; scrubbing = false; if (scrub.HasPointerCapture(e.pointerId)) scrub.ReleasePointer(e.pointerId); e.StopPropagation(); });
-            scrub.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
-            track.Add(scrub);
-            timeline.Add(track);
 
             timelineFrame.Add(timeline);
             screen.Add(timelineFrame);
             BuildEdits(screen);
         }
 
-        // The cursor put at a place across the timeline (the panel's x): the step whose mark is there, as far into its
-        // time as the place is into the mark.
-        void ScrubTo(float x)
+        // A step's button laid out: its number over its name (beside it in a column of steps), in its middle.
+        void Lay(IStyle st)
+        {
+            Pad(st, 4f, 4f); st.paddingBottom = 8;
+            st.alignItems = Align.Center; st.justifyContent = Justify.Center; st.flexDirection = across ? FlexDirection.Column : FlexDirection.Row;
+        }
+
+        void AddLabels(VisualElement into, int i, Color ink)
+        {
+            var n = new Label((i + 1).ToString()) { pickingMode = PickingMode.Ignore };
+            n.style.fontSize = 19; n.style.unityFontStyleAndWeight = FontStyle.Bold; Pad(n.style, 0f, 0f); n.style.marginLeft = n.style.marginRight = across ? 0 : 6;
+            var s = new Label(Shown[i].Short) { pickingMode = PickingMode.Ignore };
+            s.style.fontSize = 12; s.style.whiteSpace = WhiteSpace.NoWrap; s.style.overflow = Overflow.Hidden; s.style.textOverflow = TextOverflow.Ellipsis; s.style.maxWidth = Length.Percent(100f); s.style.unityTextAlign = TextAnchor.MiddleCenter; Pad(s.style, 0f, 0f);
+            if (ink != Ink) { n.style.color = ink; s.style.color = ink; }
+            into.Add(n); into.Add(s);
+        }
+
+        static void Rounded(IStyle st, float r) => st.borderTopLeftRadius = st.borderTopRightRadius = st.borderBottomLeftRadius = st.borderBottomRightRadius = r;
+
+        // The ticks of the step shown: a short line at its foot where each of its points but the first begins, dark
+        // where the fill has passed, light ahead of it.
+        void Ticks(Painter2D p, Rect r, int step)
+        {
+            if (step != at || r.width <= 0f) return;
+            float run = StepRun;
+            var starts = PointStarts;
+            for (int k = 1; k < starts.Count; k++)
+            {
+                float x = r.xMin + starts[k] * r.width;
+                bool hovered = k == hoverTick;
+                p.lineWidth = hovered ? 3f : 2f;
+                p.strokeColor = hovered ? (starts[k] <= run ? Dark : Ink) : starts[k] <= run ? new Color(Dark.r, Dark.g, Dark.b, 0.7f) : new Color(Ink.r, Ink.g, Ink.b, 0.5f);
+                p.BeginPath(); p.MoveTo(new Vector2(x, r.yMax - (hovered ? 13f : 9f))); p.LineTo(new Vector2(x, r.yMax - 2f)); p.Stroke();
+            }
+        }
+
+        // The point whose tick is under the pointer, at the foot of the step shown's button (-1: none): within 10
+        // points of it across, in the button's lowest 18 points (above, a click is the step's from its start).
+        int TickAt(int step, Vector2 pointer)
+        {
+            if (step != at || step >= markParts.Count) return -1;
+            var over = markParts[step].over; var r = over.contentRect;
+            if (r.width <= 0f) return -1;
+            var q = over.WorldToLocal(pointer);
+            if (q.y < r.yMax - 18f || q.y > r.yMax + 4f) return -1;
+            var starts = PointStarts; int best = -1; float near = 10f;
+            for (int k = 1; k < starts.Count; k++) { float d = Mathf.Abs(r.xMin + starts[k] * r.width - q.x); if (d < near) { near = d; best = k; } }
+            return best;
+        }
+
+        // ---- The step's code in the script editor -----------------------------------------------------------------
+
+        // The file a step's code is from, its project path, when it is there (in the editor only: null in a build).
+        static string CodeFile(TourStep s)
+        {
+#if UNITY_EDITOR
+            if (s == null || string.IsNullOrEmpty(s.File) || string.IsNullOrEmpty(s.Code)) return null;
+            string file = s.File.Split('#')[0].Trim();
+            return file.Length > 0 && System.IO.File.Exists(UnityEditor.FileUtil.GetPhysicalPath(file)) ? file : null;
+#else
+            return null;
+#endif
+        }
+
+        /// <summary>
+        /// Opens a step's code in the script editor (Unity's Preferences > External Tools: Visual Studio Code, Rider,
+        /// or the system's), in its file at its line: the one holding the text after the '#' of
+        /// <see cref="TourStep.File"/>, or the code's first line; the file's first without either. False: no file,
+        /// or not in the editor.
+        /// </summary>
+        public static bool OpenCode(TourStep s)
+        {
+#if UNITY_EDITOR
+            return CodeAt(s, out string path, out int line, out _) && UnityEditorInternal.InternalEditorUtility.OpenFileAtLineExternal(path, line);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>
+        /// Where a step's code opens (<see cref="OpenCode"/>): the file's full path and the line, and whether the
+        /// line was found (false: the file's first). False: no file there, or not in the editor.
+        /// </summary>
+        public static bool CodeAt(TourStep s, out string path, out int line, out bool lineFound)
+        {
+            path = null; line = 1; lineFound = false;
+#if UNITY_EDITOR
+            string file = CodeFile(s);
+            if (file == null) return false;
+            path = System.IO.Path.GetFullPath(UnityEditor.FileUtil.GetPhysicalPath(file));
+            int hash = s.File.IndexOf('#');
+            string want = hash >= 0 ? s.File.Substring(hash + 1).Trim() : null;
+            if (string.IsNullOrEmpty(want)) foreach (var l in s.Code.Split('\n')) if (l.Trim().Length > 0) { want = l.Trim(); break; }
+            if (!string.IsNullOrEmpty(want))
+            {
+                var lines = System.IO.File.ReadAllLines(path);
+                for (int i = 0; i < lines.Length; i++) if (lines[i].Contains(want)) { line = i + 1; lineFound = true; break; }
+            }
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        // How far the step shown has run, 0 to 1 (out of Play: all of it, so the step shown is seen lit).
+        float StepRun => !Application.isPlaying ? 1f : at < Shown.Count && Shown[at].Duration > 0f ? Mathf.Clamp01(InStep / Shown[at].Duration) : 0f;
+
+        // The steps' buttons dragged along: the step under the pointer (the nearest, off the row), as far into its time
+        // as the pointer is into its button; within 8 points of where one of its points begins, held there.
+        void ScrubTo(Vector2 pointer)
         {
             if (marks.Count == 0) return;
-            int to = marks.Count - 1;
-            for (int i = 0; i < marks.Count; i++) { if (x < marks[i].worldBound.xMax || i == marks.Count - 1) { to = i; break; } }
+            int to = 0; float best = float.MaxValue;
+            for (int i = 0; i < marks.Count; i++)
+            {
+                var r = marks[i].worldBound;
+                float dx = Mathf.Max(0f, Mathf.Max(r.xMin - pointer.x, pointer.x - r.xMax)), dy = Mathf.Max(0f, Mathf.Max(r.yMin - pointer.y, pointer.y - r.yMax));
+                if (dx * dx + dy * dy < best) { best = dx * dx + dy * dy; to = i; }
+            }
             var m = marks[to].worldBound;
-            float part = m.width > 0f ? Mathf.Clamp01((x - m.xMin) / m.width) : 0f;
+            float part = m.width > 0f ? Mathf.Clamp01((pointer.x - m.xMin) / m.width) : 0f;
             if (to != at)
             {
-                at = to; entered = at; readFor = 0f; readUpTo = -1;
+                at = to; entered = at; readFor = 0f; readUpTo = -1; overSince = float.MaxValue;
                 if (Learning && Scene >= 0) Enter(Scene);
                 Refresh();
             }
-            SeekPart(part * 0.999f);
+            float seek = part * 0.999f;
+            foreach (var start in PointStarts) if (Mathf.Abs(start - part) * m.width < 8f) { seek = start + 0.002f; break; }
+            SeekPart(seek);
         }
 
         /// <summary>The step's time put at <paramref name="seconds"/> (held within the step), as the cursor does; the
@@ -837,13 +989,26 @@ namespace Gwosc
                 row.Add(name); row.Add(slider); row.Add(value);
                 controls.Add(row);
             }
+            bool hasCode = !string.IsNullOrEmpty(s.Code);
+            string file = CodeFile(s);
+            codeSwitch.text = codeOpen ? "Hide the code" : file != null ? $"Open the code: {System.IO.Path.GetFileName(file)}" : "Show the code";
+            codeSwitch.tooltip = file != null && !codeOpen ? $"In the script editor (Preferences > External Tools), at its line in {file}. Alt-click: shown here." : "";
+            codeSwitch.style.display = hasCode ? DisplayStyle.Flex : DisplayStyle.None;
             code.text = s.Code ?? "";
-            code.style.display = string.IsNullOrEmpty(s.Code) ? DisplayStyle.None : DisplayStyle.Flex;
+            code.style.display = hasCode && codeOpen ? DisplayStyle.Flex : DisplayStyle.None;
+            // The steps' buttons: those done dimmed in the accent, the one shown ringed in it and filling with it as
+            // its time runs (UpdateMarks... below), those to come grey.
             for (int i = 0; i < marks.Count; i++)
             {
                 var m = marks[i];
-                m.style.backgroundColor = i == at ? Accent : i < at ? Done : Unlit;
-                m.style.color = i == at ? Dark : i < at ? Ink : Muted;
+                m.style.backgroundColor = i < at ? Done : Unlit;
+                m.style.color = i <= at ? Ink : Muted;
+                if (i >= markParts.Count) continue;
+                var (fill, _, over) = markParts[i];
+                if (i != at) fill.style.width = 0f;
+                var os = over.style; float ring = i == at ? 2f : 0f;
+                os.borderLeftWidth = os.borderRightWidth = os.borderTopWidth = os.borderBottomWidth = ring;
+                over.MarkDirtyRepaint();
             }
             back?.SetEnabled(CanStepBack);
             play.tooltip = playing ? "Pause" : "Play";
@@ -1193,21 +1358,18 @@ namespace Gwosc
                     dot.style.scale = new Scale(Vector2.one * pulse);
                 }
             }
-            // The time cursor: from the first mark's start to the last mark's end, through the shown step's mark as
-            // far as its time has run (all of it once it is past, while the tour stands on it).
-            if (track != null && markRow != null && at < marks.Count)
+            // The step shown fills its button with its time (all of it once it is past, while the tour stands on it).
+            if (at < markParts.Count)
             {
-                var first = marks[0].layout; var last = marks[marks.Count - 1].layout; var m = marks[at].layout; var rowAt = markRow.layout;
-                bool shown = across && !float.IsNaN(m.width) && m.width > 0f;
-                track.style.visibility = shown ? Visibility.Visible : Visibility.Hidden;
-                if (shown)
+                var (fill, inner, over) = markParts[at];
+                float w = marks[at].layout.width;
+                if (!float.IsNaN(w) && w > 0f)
                 {
-                    float x0 = rowAt.x + first.x, x1 = rowAt.x + last.xMax;
-                    float run = Application.isPlaying ? Mathf.Clamp01(InStep / Shown[at].Duration) : 0f;
-                    float cursor = rowAt.x + m.x + m.width * run;
-                    track.style.left = x0; track.style.width = Mathf.Max(0f, x1 - x0);
-                    trackFill.style.width = Mathf.Max(0f, cursor - x0);
+                    float want = w * StepRun;
+                    if (!Mathf.Approximately(fill.resolvedStyle.width, want)) fill.style.width = want;
+                    if (!Mathf.Approximately(inner.resolvedStyle.width, w)) inner.style.width = w;
                 }
+                over.MarkDirtyRepaint();
             }
         }
     }

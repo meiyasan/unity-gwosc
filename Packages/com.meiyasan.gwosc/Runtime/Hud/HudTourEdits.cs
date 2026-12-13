@@ -98,6 +98,8 @@ namespace Gwosc
         [TourPicture] public string picture;
         public List<TourPoint> points = new();
         [TextArea(1, 12)] public string code;
+        [Tooltip("The file the code is from, a project path, and after a '#' a text of the line to open it at (\"Assets/Lesson/Lesson.shader#float sdCircle\"): in the editor, Open the Code opens it there, in the script editor. None: the code is shown in the panel.")]
+        public string file;
         [Tooltip("How long it lasts playing by itself, in seconds (0: as long as its text takes to read).")]
         public float seconds;
         [Tooltip("Its name and short name in other languages.")]
@@ -202,7 +204,7 @@ namespace Gwosc
                 foreach (var p in list)
                 {
                     if (p == null) { I(0); continue; }
-                    S(p.title); S(p.shortTitle); I(p.shown ? 1 : 2); S(p.picture); S(p.code); F(p.seconds);
+                    S(p.title); S(p.shortTitle); I(p.shown ? 1 : 2); S(p.picture); S(p.code); S(p.file); F(p.seconds);
                     if (p.translations != null) foreach (var t in p.translations) { if (t == null) continue; I((int)t.language); S(t.title); S(t.shortTitle); }
                     if (p.points == null) continue;
                     foreach (var q in p.points)
@@ -268,7 +270,7 @@ namespace Gwosc
                 for (int i = 0; i < texts.Length; i++) texts[i] = page.points[i]?.In(read) ?? "";
                 var names = page.In(read);
                 string title = !string.IsNullOrEmpty(names?.title) ? names.title : page.title, shortTitle = !string.IsNullOrEmpty(names?.shortTitle) ? names.shortTitle : page.shortTitle;
-                var step = new TourStep(title ?? "", shortTitle ?? "", string.IsNullOrEmpty(page.code) ? null : page.code, texts) { Seconds = page.seconds };
+                var step = new TourStep(title ?? "", shortTitle ?? "", string.IsNullOrEmpty(page.code) ? null : page.code, texts) { Seconds = page.seconds, File = page.file };
                 if (k >= 0)
                 {
                     step.Sliders = own[k].Sliders;
