@@ -382,9 +382,8 @@ namespace Gwosc
             else if (director.stage == MergerStage.Tones)
             {
                 panel.Add(Lbl("TONES", "section"));
-                // How they are laid out: each on its sheet stacked over the full wave's, all on one sheet, or a row read as a sum.
+                // How they are laid out: all on one sheet, or a row read as a sum.
                 var layout = El("preset-row", "seg");
-                layout.Add(Btn("Stacked", director.toneLayout == MergerToneLayout.Stack, () => { director.LayOutTones(MergerToneLayout.Stack); Build(); }));
                 layout.Add(Btn("One sheet", director.toneLayout == MergerToneLayout.Sheet, () => { director.LayOutTones(MergerToneLayout.Sheet); Build(); }));
                 layout.Add(Btn("In a row", director.toneLayout == MergerToneLayout.Row, () => { director.LayOutTones(MergerToneLayout.Row); Build(); }));
                 panel.Add(layout);
