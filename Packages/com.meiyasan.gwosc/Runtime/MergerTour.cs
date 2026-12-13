@@ -32,10 +32,10 @@ namespace Gwosc
         void Reset() => Place();
 
         /// <summary>Where its parts go: the step's panel at the top left, the steps over the scene (the merger's strip
-        /// is along the foot of the screen, the bar at the top right), the Outreach switch at the bottom left.</summary>
+        /// is along the foot of the screen, the bar at the top right).</summary>
         public void Place()
         {
-            panelPlace = ScreenPlace.TopLeft; timelinePlace = ScreenPlace.Top; outreachPlace = ScreenPlace.BottomLeft; panelWidth = 460f;
+            panelPlace = ScreenPlace.TopLeft; timelinePlace = ScreenPlace.Top; panelWidth = 460f;
         }
 
         protected override void OnEnable()

@@ -269,7 +269,7 @@ namespace Gwosc
                 strip.StepTips(transport?.StepTip(-1), transport?.StepTip(1));
                 best.style.display = view != null ? DisplayStyle.Flex : DisplayStyle.None;
                 strip.Beckon(transport != null && transport.Beckons);
-                // Learn: shown where the scene has a tour; lit while the tour is shown (Outreach shows it too).
+                // Learn: shown where the scene has a tour; lit while the tour is shown (a tour with Outreach is always).
                 var tour = HudLearn.Current;
                 learn.style.display = tour != null && showLearn ? DisplayStyle.Flex : DisplayStyle.None;
                 bool learning = tour != null && tour.Learning;
@@ -277,7 +277,7 @@ namespace Gwosc
                 {
                     learn.userData = learning; strip.Light(learn, learning);
                     learn.tooltip = learning ? "Back to the scene" : "Learn: how this scene was built, step by step";
-                    // (Outreach turned on from the tour: the scene's panels go as they would for Learn.)
+                    // (A tour shown without Learn, with Outreach: the scene's panels go as they would for Learn.)
                     if (learning && HudShown && !tour.KeepsPanels) { hudBeforeLearn = true; HudShown = false; }
                 }
                 position.style.display = showPosition && showBar ? DisplayStyle.Flex : DisplayStyle.None;

@@ -215,13 +215,12 @@ namespace Gwosc
         [Tooltip("How wide the step's panel is, in points.")] [Range(280f, 900f)] public float panelWidth = 540f;
         [Tooltip("The step's panel is open (off: folded away, only its \"i\" tab shown; the tab opens and closes it).")]
         public bool panelOpen = true;
-        [Tooltip("The HUD's one colour: the step shown, the bullet being read (bouncing), the time cursor, the tab's i, Outreach.")]
+        [Tooltip("The HUD's one colour: the step shown, the bullet being read (bouncing), the time cursor, the tab's i.")]
         public Color accent = new(0.95f, 0.76f, 0.31f);
-        [Tooltip("Outreach (the tour on a screen at a show, a museum, an open day): it plays by itself, round and round; anyone who clicks, drags or presses a key takes it over and plays with it; untouched for Idle Seconds, it plays by itself again. \"Outreach enabled\" is written over the timeline.")]
+        [Tooltip("Outreach (the tour on a screen at a show, a museum, an open day): shown even behind Learn, and playing from the start. Every tour waits at the end of a step while someone is there and goes on by itself once nobody is (see Idle Seconds).")]
         public bool outreach;
-        [Tooltip("Where the Outreach button sits (it says on, off, or how long a visitor still has the tour).")]
-        public ScreenPlace outreachPlace = ScreenPlace.BottomRight;
-        [Tooltip("With Outreach: how long untouched before the tour plays by itself again, in seconds.")] [Range(5f, 300f)] public float idleSeconds = 30f;
+        [Tooltip("Someone counts as there for this long after they last moved the mouse over the picture, clicked, scrolled or pressed a key, in seconds: a step that is over waits for them (its step on lit), and goes on by itself once they are gone, round and round after the last (attract mode).")] [Range(5f, 300f)] public float idleSeconds = 20f;
+        [Tooltip("A step that is over stays this long before going on by itself, even with nobody there, in seconds.")] [Range(0f, 30f)] public float attractHold = 6f;
         [Tooltip("Shown by the player bar's Learn button (and by Outreach), hidden otherwise; the scene's panels give way to it meanwhile. Off: always shown.")]
         public bool behindLearn;
         [Tooltip("With Behind Learn: the tour is shown now (the bar's Learn button).")]
@@ -283,8 +282,8 @@ namespace Gwosc
         /// <summary>The scene's clock the tour follows (none: each step keeps its own time). A step that names a view
         /// (<see cref="TourStep.View"/>) goes with it; a step that names none keeps its own time.</summary>
         protected virtual IHudClock Clock => null;
-        /// <summary>After its last step the tour starts again from its first, as the scene's story does (no: it stops
-        /// there, unless Outreach is on).</summary>
+        /// <summary>After its last step the tour starts again from its first, as the scene's story does, even while
+        /// someone is there (no: it stays on its last step while someone is, and starts again once nobody is).</summary>
         protected virtual bool GoesRound => false;
 
         /// <summary>Whether the step shown goes with the scene's view (a clock, and a view named by the step).</summary>
@@ -393,8 +392,33 @@ namespace Gwosc
             InStep = Mathf.Clamp(clock.Part, 0f, 0.999f) * Shown[at].Duration;
             if (!playing || !clock.Over) return;
             if (readFor < Shown[at].Duration) { clock.Seek(0f); return; }
-            if (Next(1) >= 0) Step(1); else if (outreach || GoesRound) Go(0); else Playing = false;
+            Over();
         }
+
+        // A step that is over: held while someone is there (the step on lit for them: Waiting), on by itself once nobody
+        // has been for Idle Seconds and it has stood Attract Hold, round and round after the last (attract mode). (It
+        // went on at once, while someone was reading or turning the scene; Outreach, a switch of its own, was needed
+        // to have it go round.)
+        float overSince = float.MaxValue;
+        void Over()
+        {
+            if (overSince == float.MaxValue) overSince = Time.unscaledTime;
+            bool last = Next(1) < 0;
+            if (last && GoesRound) { Go(0); return; }
+            if (Time.unscaledTime - overSince < attractHold || Someone) return;
+            if (!last) Step(1); else Go(0);
+        }
+
+        /// <summary>Someone is at the mouse or the keys: they moved the mouse over the picture, clicked, scrolled or
+        /// pressed a key within <see cref="idleSeconds"/> (Play only).</summary>
+        public bool Someone => Application.isPlaying && touchedOnce && Idle < idleSeconds;
+
+        /// <summary>The step shown is over and held for someone there: the step on is lit (a bar's, through
+        /// <see cref="Beckons"/>, or the tour's own).</summary>
+        public bool Waiting => Application.isPlaying && Learning && playing && overSince != float.MaxValue && Next(1) >= 0;
+
+        /// <summary>The tour waits for a step on (<see cref="Waiting"/>): a tour that is a bar's transport has its step on drawn lit.</summary>
+        public bool Beckons => Waiting;
 
         /// <summary>A world point where the tour draws, through <paramref name="camera"/> (null: behind it).</summary>
         public Vector2? ToScreen(Camera camera, Vector3 world)
@@ -427,11 +451,11 @@ namespace Gwosc
         public bool Held => held || scrubbing || editing;
         bool held, scrubbing;
         public bool CanStepBack => Next(-1) >= 0;
-        /// <summary>Seconds since someone last clicked, dragged, scrolled or pressed a key (Play only).</summary>
+        /// <summary>Seconds since someone last moved the mouse over the picture, clicked, scrolled or pressed a key (Play only).</summary>
         public float Idle => Time.unscaledTime - lastTouch;
-        /// <summary>Whether someone is playing with the scene now: touched within <see cref="idleSeconds"/> (a step
-        /// that moves by itself hands it over to the pointer then).</summary>
-        public bool TakenOver => Application.isPlaying && touchedOnce && Idle < idleSeconds;
+        /// <summary>Whether someone is playing with the scene now (<see cref="Someone"/>: a step that moves by itself
+        /// hands it over to the pointer then).</summary>
+        public bool TakenOver => Someone;
         /// <summary>Whether the pointer is over the tour's panel, its timeline or any other picked UI part.</summary>
         public bool OverUi(Vector2 screen)
         {
@@ -457,7 +481,7 @@ namespace Gwosc
         public VisualElement Timeline => timeline;
 
         VisualElement root, panel, bullets, timeline, buttons, markRow, track, trackFill;
-        Button outreachButton; bool across; Label outreachLabel; VisualElement outreachBox; bool boxShown;
+        bool across;
         readonly List<(VisualElement row, VisualElement dot)> bulletRows = new();
         Label count, title, code;
         Button tab;
@@ -491,11 +515,10 @@ namespace Gwosc
         readonly List<Button> marks = new();
         int entered = -1;
         float lastTouch = -1e6f; bool touchedOnce; Vector3 lastMouse;
-        ScreenPlace builtOutreach;
         ScreenPlace builtPanel, builtTimeline; float builtWidth;
 
         static readonly Color Ink = new(0.94f, 0.94f, 0.93f), Muted = new(0.71f, 0.71f, 0.68f);
-        // The theme's one colour (the Inspector's Accent): the tab's "i", the step shown, Outreach, the time cursor,
+        // The theme's one colour (the Inspector's Accent): the tab's "i", the step shown, the time cursor,
         // the bullets read; the steps done in a dark shade of it.
         Color Accent => accent;
         Color Done => new(accent.r * 0.3f, accent.g * 0.3f, accent.b * 0.3f, 0.85f);
@@ -507,7 +530,7 @@ namespace Gwosc
         public void Go(int step)
         {
             at = Mathf.Clamp(step, 0, Shown.Count - 1);
-            InStep = 0f; held = false; readFor = 0f; readUpTo = -1;
+            InStep = 0f; held = false; readFor = 0f; readUpTo = -1; overSince = float.MaxValue;
             entered = at;
             // (Behind Learn, the scene is the visitor's while the tour is hidden: set up only when it is shown.)
             if (Learning && Scene >= 0) Enter(Scene);
@@ -553,7 +576,7 @@ namespace Gwosc
         void Build()
         {
             root.Clear(); marks.Clear();
-            builtPanel = panelPlace; builtAccent = accent; builtOutreach = outreachPlace; builtTimeline = timelinePlace; builtWidth = panelWidth;
+            builtPanel = panelPlace; builtAccent = accent; builtTimeline = timelinePlace; builtWidth = panelWidth;
             var screen = new VisualElement { pickingMode = PickingMode.Ignore };
             // The marks of the point being read, under the panel and the timeline.
             markLayer = new VisualElement { pickingMode = PickingMode.Ignore, name = "tour-marks" };
@@ -682,38 +705,6 @@ namespace Gwosc
             }
             timeline.Add(row);
             markRow = row;
-            // Outreach on or off, from the game: its name and a box ticked when on, as a toolbar's switch reads (the
-            // tour plays by itself and a visitor can take it); while a visitor has it, the seconds left by its name.
-            outreachButton = new Button(() => { outreach = !outreach; touchedOnce = false; if (outreach) Playing = true; Refresh(); }) { focusable = false, text = "" };
-            foreach (var c in ExtraClasses) outreachButton.AddToClassList(c);
-            var ob = outreachButton.style;
-            ob.height = 34; Pad(ob, 0f, 10f); ob.marginLeft = ob.marginRight = ob.marginTop = ob.marginBottom = 0;
-            ob.flexDirection = FlexDirection.Row; ob.alignItems = Align.Center;
-            ob.backgroundColor = Back;
-            ob.borderLeftWidth = ob.borderRightWidth = ob.borderTopWidth = ob.borderBottomWidth = 1;
-            ob.borderLeftColor = ob.borderRightColor = ob.borderTopColor = ob.borderBottomColor = Edge;
-            ob.borderTopLeftRadius = ob.borderTopRightRadius = ob.borderBottomLeftRadius = ob.borderBottomRightRadius = 8;
-            outreachLabel = new Label("Outreach") { pickingMode = PickingMode.Ignore };
-            var ol = outreachLabel.style; ol.fontSize = 16; ol.color = Ink; ol.marginRight = 10; Pad(ol, 0f, 0f);
-            outreachBox = new VisualElement { pickingMode = PickingMode.Ignore };
-            var bx = outreachBox.style; bx.width = bx.height = 18; bx.flexShrink = 0;
-            bx.borderTopLeftRadius = bx.borderTopRightRadius = bx.borderBottomLeftRadius = bx.borderBottomRightRadius = 3;
-            bx.borderLeftWidth = bx.borderRightWidth = bx.borderTopWidth = bx.borderBottomWidth = 1.5f;
-            bx.borderLeftColor = bx.borderRightColor = bx.borderTopColor = bx.borderBottomColor = new Color(1f, 1f, 1f, 0.55f);
-            outreachBox.generateVisualContent += ctx =>
-            {
-                if (!outreach) return;
-                // (The tick, in the box's own size.)
-                var r = outreachBox.contentRect; var p = ctx.painter2D;
-                p.strokeColor = Dark; p.lineWidth = 2.2f; p.lineCap = LineCap.Round; p.lineJoin = LineJoin.Round;
-                p.BeginPath();
-                p.MoveTo(new Vector2(r.xMin + r.width * 0.22f, r.yMin + r.height * 0.52f));
-                p.LineTo(new Vector2(r.xMin + r.width * 0.42f, r.yMin + r.height * 0.72f));
-                p.LineTo(new Vector2(r.xMin + r.width * 0.78f, r.yMin + r.height * 0.30f));
-                p.Stroke();
-            };
-            outreachButton.Add(outreachLabel); outreachButton.Add(outreachBox);
-            outreachButton.tooltip = "Outreach: the tour plays by itself, round and round; anyone can take it over (it pauses for them), and it goes on by itself again when left alone. Click to switch it on or off";
             // The time cursor: along the marks' foot, through each step's mark as its time runs and on to the next.
             track = new VisualElement { pickingMode = PickingMode.Ignore };
             var ks = track.style;
@@ -746,15 +737,6 @@ namespace Gwosc
 
             timelineFrame.Add(timeline);
             screen.Add(timelineFrame);
-            // Outreach, a button of its own at its own place (bottom right by default): on, off, or a visitor's.
-            var outreachFrame = ScreenPlaces.Frame(outreachPlace, 18f);
-            if (ScreenPlaces.Row(outreachPlace) == ScreenPlaces.Row(timelinePlace) && ScreenPlaces.Row(outreachPlace) != 1)
-            {
-                // (Along the same edge as the timeline, which runs nearly from side to side: over or under it.)
-                if (ScreenPlaces.Row(outreachPlace) == 2) outreachFrame.style.paddingBottom = 18f + 100f; else outreachFrame.style.paddingTop = 18f + 100f;
-            }
-            outreachFrame.Add(outreachButton);
-            screen.Add(outreachFrame);
             BuildEdits(screen);
         }
 
@@ -868,36 +850,18 @@ namespace Gwosc
             foreach (var c in play.Children()) c.MarkDirtyRepaint();
         }
 
-        // Outreach: plays by itself until someone acts on the scene (a click, a drag, the wheel on the picture, not on
-        // the panel or the bar, whose buttons are theirs to press), then is theirs; idle long enough, it plays by
-        // itself again. Any act (a key, a button) counts as someone being there.
-        void Outreach()
+        // Someone there: the mouse moved over the picture (inside the window: in the editor it is followed over the
+        // whole screen), a click, a drag or the wheel anywhere, a key while the window has the focus.
+        void Watch()
         {
-            bool acted = false, onPicture = false;
 #if ENABLE_LEGACY_INPUT_MANAGER
-            {
-                // (Whether the window has the focus or not: the click that brings it forward is a visitor's first.)
-                Vector3 mouse = Input.mousePosition;
-                bool held = Input.GetMouseButton(0) || Input.GetMouseButton(1);
-                bool moved = (mouse - lastMouse).sqrMagnitude > 4f;
-                lastMouse = mouse;
-                bool pointer = Input.mouseScrollDelta.sqrMagnitude > 0f || (held && moved) || Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1);
-                acted = pointer || (Application.isFocused && Input.anyKeyDown);
-                onPicture = pointer && !OverUi(mouse);
-            }
+            Vector3 mouse = Input.mousePosition;
+            bool inside = mouse.x >= 0f && mouse.y >= 0f && mouse.x <= Screen.width && mouse.y <= Screen.height;
+            bool moved = inside && (mouse - lastMouse).sqrMagnitude > 4f;
+            lastMouse = mouse;
+            bool pointer = moved || Input.mouseScrollDelta.sqrMagnitude > 0f || Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1);
+            if (pointer || (Application.isFocused && Input.anyKeyDown)) { lastTouch = Time.unscaledTime; touchedOnce = true; }
 #endif
-            if (acted) { lastTouch = Time.unscaledTime; touchedOnce = true; }
-            if (outreach)
-            {
-                // (A visitor's: no longer going on by itself, its time still running, not paused.)
-                if (onPicture && playing) { playing = false; Refresh(); }
-                if (!playing && Idle >= idleSeconds) { touchedOnce = false; Playing = true; }
-            }
-            if (outreachButton != null)
-            {
-                string text = outreach && !playing ? $"Outreach  (yours, on by itself in {Mathf.CeilToInt(Mathf.Max(0f, idleSeconds - Idle))} s)" : "Outreach";
-                if (outreachLabel.text != text) outreachLabel.text = text;
-            }
         }
 
         void UpdateMarks()
@@ -1170,9 +1134,9 @@ namespace Gwosc
         {
             if (root == null) return;
             if (PagesChanged()) { at = Mathf.Clamp(at, 0, Shown.Count - 1); entered = at; Build(); Refresh(); }
-            if (builtPanel != panelPlace || builtAccent != accent || builtOutreach != outreachPlace || builtTimeline != timelinePlace || !Mathf.Approximately(builtWidth, panelWidth)) { Build(); Refresh(); }
+            if (builtPanel != panelPlace || builtAccent != accent || builtTimeline != timelinePlace || !Mathf.Approximately(builtWidth, panelWidth)) { Build(); Refresh(); }
             if (entered != at) Go(at);   // (changed in the Inspector)
-            // Shown or hidden now (the bar's Learn button, Outreach switched on): opened at its step, or closed.
+            // Shown or hidden now (the bar's Learn button, or Outreach): opened at its step, or closed.
             bool shownNow = Learning;
             if (shownNow != wasLearning) { wasLearning = shownNow; if (Application.isPlaying) { if (shownNow) LearnOpens(); else LearnCloses(); } }
             if ((root.style.display == DisplayStyle.None) == shownNow) ShowTour();
@@ -1182,7 +1146,7 @@ namespace Gwosc
             if (Application.isPlaying)
             {
                 if (!Held) { float dt = Time.unscaledDeltaTime; InStep += dt; readFor += dt; TourTime += dt; }
-                Outreach();
+                Watch();
 #if ENABLE_LEGACY_INPUT_MANAGER
                 if (Application.isFocused && !Typing)
                 {
@@ -1192,9 +1156,13 @@ namespace Gwosc
 #endif
                 // (With the scene's view, a step that names one; on its own time, one that does not.)
                 FollowClock();
-                if (!Follows && playing && InStep >= Shown[at].Duration)
+                if (!Follows && playing && InStep >= Shown[at].Duration) Over();
+                // (The tour's own step on ringed in the bar's call colour while a step over waits for someone.)
+                if (on != null && OwnButtons && (on.userData is bool lit ? lit : false) != Waiting)
                 {
-                    if (Next(1) >= 0) Step(1); else if (outreach || GoesRound) Go(0); else Playing = false;
+                    bool w = Waiting; on.userData = w; var s = on.style;
+                    s.borderLeftWidth = s.borderRightWidth = s.borderTopWidth = s.borderBottomWidth = w ? 2 : 0;
+                    s.borderLeftColor = s.borderRightColor = s.borderTopColor = s.borderBottomColor = HudBar.Call;
                 }
                 KeepClear();
             }
@@ -1239,16 +1207,6 @@ namespace Gwosc
                     float cursor = rowAt.x + m.x + m.width * run;
                     track.style.left = x0; track.style.width = Mathf.Max(0f, x1 - x0);
                     trackFill.style.width = Mathf.Max(0f, cursor - x0);
-                }
-            }
-            if (outreachButton != null)
-            {
-                // (The box filled with the accent and ticked when on, empty when off.)
-                if (boxShown != outreach || outreachBox.resolvedStyle.backgroundColor != (outreach ? Accent : Color.clear))
-                {
-                    boxShown = outreach;
-                    outreachBox.style.backgroundColor = outreach ? Accent : Color.clear;
-                    outreachBox.MarkDirtyRepaint();
                 }
             }
         }
