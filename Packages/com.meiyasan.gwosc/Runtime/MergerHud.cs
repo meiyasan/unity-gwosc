@@ -27,7 +27,7 @@ namespace Gwosc
         Label speed, time, caption, card, legend, fetchNote, strainNote;
         // (The strip's side: what is shown, the story's caption over one line per row, a click on a line to hear that row.)
         VisualElement aside, asideRows, headTitle; string hearingShown = null;
-        VisualElement bar; Button pause, loop, fast, names; readonly List<(Button button, string code)> speakers = new();
+        VisualElement bar; Button pause, loop, names, slowButton, evenButton; readonly List<(Button button, string code)> speakers = new();
         Toggle namesToggle;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
         VisualElement ifoBar, spectro; Texture2D spectroShown;
@@ -134,6 +134,12 @@ namespace Gwosc
             strainButton = Btn("Strain", false, () => ShowQ(false)); strainButton.tooltip = "Show the strain against time";
             qButton = Btn("Q-transform", false, () => ShowQ(true)); qButton.tooltip = "Show the Q-transform: frequency against time";
             which.Add(strainButton); which.Add(qButton);
+            // The pace, the side menu's two buttons at hand on the strip, named as there: one lit, a press on the other
+            // changes it. (It was one icon, an hourglass or two arrows, read as a fast forward and not as a choice.)
+            var pace = El("seg"); head.Add(pace);
+            slowButton = Btn("Slow at merger", false, () => director.evenPace = false); slowButton.tooltip = "Slow down about the merger, so it is seen";
+            evenButton = Btn("Even speed", false, () => director.evenPace = true); evenButton.tooltip = "One speed through the whole view: the merger passes in a blink";
+            pace.Add(slowButton); pace.Add(evenButton);
             try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); plotsLeft = PlayerPrefs.GetFloat(LeftKey, plotsLeft); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; if (Application.isPlaying) sceneNames = PlayerPrefs.GetInt(NamesKey, sceneNames ? 1 : 0) == 1; } catch { }
             bar = El("seg"); head.Add(bar);
             // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
@@ -375,6 +381,7 @@ namespace Gwosc
                 for (int i = 0; i < director.Detectors.Count; i++) { int k = i; row.Add(Btn(director.Detectors[i].Code, director.detector == i, () => director.Watch(k))); }
                 panel.Add(row);
                 panel.Add(Lbl("The Earth view shows the wave and the sequence of the detectors. This view shows one detector. The wave changes the length of the two arms. Then light goes to the photodetector.", "note"));
+                panel.Add(Lbl("The mirrors hang so that they are free along the beam. The wave changes distances: the end mirror, kilometres away, moves; the input mirror, a few metres from the beam splitter, moves hundreds of times less. They do not swing: each moves by about a thousandth of a proton's width, drawn here a billion billion times larger.", "note"));
             }
             else if (director.stage == MergerStage.Tones)
             {
@@ -495,26 +502,6 @@ namespace Gwosc
             bar.Add(Icon("Back to the start of this view; again at once: the view before (Left Arrow key)", Back, (p, c, u) => ToStart(p, c, u)));
             loop = Icon("Repeat: start the view again each time it ends", () => director.loop = !director.loop, (p, c, u) => Repeat(p, c, u));
             bar.Add(loop);
-            // The pace: slowed at the merger (an hourglass, lit) or in one go (two arrows), the panel's Slow at the
-            // merger and Even speed at hand on the strip. (Its two arrows alone, lit for full speed, did not say which
-            // it was; it stood in the game's bar at the top right for a while, away from the strip it is about.)
-            fast = Icon("Slowed at the merger: press to play it in one go", () => director.evenPace = !director.evenPace, (p, c, u) =>
-            {
-                if (director.evenPace)
-                {
-                    Fill(p, c + new Vector2(-1f, -0.8f) * u, c + new Vector2(0f, 0f) * u, c + new Vector2(-1f, 0.8f) * u);
-                    Fill(p, c + new Vector2(0f, -0.8f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(0f, 0.8f) * u);
-                    return;
-                }
-                // (An hourglass: its glass, the sand heaped below, a thread falling.)
-                p.BeginPath();
-                p.MoveTo(c + new Vector2(-0.6f, -0.95f) * u); p.LineTo(c + new Vector2(0.6f, -0.95f) * u); p.LineTo(c + new Vector2(0.08f, 0f) * u);
-                p.LineTo(c + new Vector2(0.6f, 0.95f) * u); p.LineTo(c + new Vector2(-0.6f, 0.95f) * u); p.LineTo(c + new Vector2(-0.08f, 0f) * u);
-                p.ClosePath(); p.Stroke();
-                Fill(p, c + new Vector2(-0.4f, 0.9f) * u, c + new Vector2(0f, 0.45f) * u, c + new Vector2(0.4f, 0.9f) * u);
-                p.BeginPath(); p.MoveTo(c + new Vector2(0f, 0.05f) * u); p.LineTo(c + new Vector2(0f, 0.5f) * u); p.Stroke();
-            });
-            bar.Add(fast);
             // The names on the scene, shown or put away (the side menu's switch, at hand on the strip: lit while
             // shown; the strip stays while Learn is open, the side menu does not).
             names = Icon("Names on the scene: show or hide them", () => ShowNames(!sceneNames), (p, c, u) => Tag(p, c, u));
@@ -972,13 +959,8 @@ namespace Gwosc
             {
                 barShown = barNow;
                 loop.EnableInClassList("on", director.loop);
-                fast?.EnableInClassList("on", !director.evenPace);
-                if (fast != null)
-                {
-                    fast.tooltip = director.evenPace ? "In one go: press to slow down at the merger" : "Slowed at the merger: press to play it in one go";
-                    foreach (var c in fast.Children()) c.MarkDirtyRepaint();
-                    fast.MarkDirtyRepaint();
-                }
+                slowButton.EnableInClassList("on", !director.evenPace);
+                evenButton.EnableInClassList("on", director.evenPace);
                 names?.EnableInClassList("on", sceneNames);
                 pause.MarkDirtyRepaint(); loop.MarkDirtyRepaint();
             }

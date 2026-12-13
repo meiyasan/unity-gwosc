@@ -410,6 +410,7 @@ namespace Gwosc
         public const int MaxSheetTones = 8;
         Texture2D tonesTexture;
         readonly float[] sheetToneM = new float[MaxSheetTones], sheetToneGain = new float[MaxSheetTones];
+        readonly Vector4[] sheetToneColour = new Vector4[MaxSheetTones];
         static readonly Color[] toneColours = { new(1f, 0.62f, 0.25f), new(0.35f, 0.85f, 1f), new(0.8f, 0.55f, 1f), new(0.55f, 0.95f, 0.45f), new(1f, 0.45f, 0.62f), new(1f, 0.9f, 0.35f), new(0.45f, 0.6f, 1f), new(0.6f, 1f, 0.85f) };
         /// <summary>The colour of tone number i of the list (round a palette of eight).</summary>
         public static Color ToneColour(int i) => toneColours[((i % toneColours.Length) + toneColours.Length) % toneColours.Length];
@@ -451,7 +452,7 @@ namespace Gwosc
         const int TubeAlong = 320, TubeRound = 48;
         Mesh tubeMesh; Vector3[] tubeVerts; Color32[] tubeColours;
         LineRenderer beamX, beamY, beamOut;
-        // (Each end mass's two wires, either side of it: they lean as the mass swings.)
+        // (Each end mass's two wires, either side of it: they lean as the wave moves the mass along its arm.)
         readonly LineRenderer[] wiresX = new LineRenderer[2], wiresY = new LineRenderer[2];
         /// <summary>How high the bar each mass hangs from is over the masses' middles, in units of the scene (the wires' length).</summary>
         public const float WireLength = 2.05f;
@@ -903,7 +904,9 @@ namespace Gwosc
                 for (int j = 0; j < samples; j++)
                 {
                     double t = sourceFrom + (end - sourceFrom) * (j + 0.5) / samples;
-                    rows[i * samples + j] = t < 0 ? new Color(0f, 0f, 0f, 1f) : new Color((float)System.Math.Exp(-t / tone.DecayTime), (float)(2.0 * System.Math.PI * tone.Frequency * t + modes[i].phase), 0f, 1f);
+                    // (Before the peak at its starting size and phase carried back: the shader hands the sheet over from
+                    // the orbits' wave to the tones about the peak, and needs them there.)
+                    rows[i * samples + j] = new Color((float)System.Math.Exp(-System.Math.Max(0.0, t) / tone.DecayTime), (float)(2.0 * System.Math.PI * tone.Frequency * t + modes[i].phase), 0f, 1f);
                 }
             }
             tonesTexture.SetPixels(rows); tonesTexture.Apply(false);
@@ -1009,8 +1012,10 @@ namespace Gwosc
                 w.startColor = w.endColor = new Color(0.62f, 0.66f, 0.74f); w.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 return w;
             }
-            // Each mass hangs as a pendulum: two wires from the ends of a bar over it down to its two sides, so it
-            // is held level between them; an end mass's wires lean as the wave moves it along its arm.
+            // Each mass hangs from two wires, from the ends of a bar over it down to its two sides: so it is free
+            // along the beam (the ground's shaking does not reach it, the wave does); an end mass's wires lean as the
+            // wave moves it along its arm. (The inner masses, a few metres from the beam splitter where the end ones are
+            // kilometres away, move some hundreds of times less: they stay still.)
             Transform Hung(string name, Transform arm, Vector3 at, Vector3 across, Quaternion turn, LineRenderer[] wires)
             {
                 var suspension = Group(name, arm);
@@ -1776,26 +1781,36 @@ namespace Gwosc
             sheetMaterial.SetVector("_BodyA", wellA);
             sheetMaterial.SetVector("_BodyB", wellB);
             sheetMaterial.SetFloat("_T", (float)t);
-            // The tones: on the one sheet, added after the merger (the tones shown, each by its share of their loudness;
-            // their names side by side along its near edge, in their colours); or each on its own sheet in a row after
-            // the full wave's, read as a sum, a sign between each.
+            // (On the one sheet of the Tones view the wave runs out one ripple length a cycle of the fundamental, as
+            // each tone's own sheet does: at the inspiral's speed the ringing spread 3 units in 16 ms, all of it under
+            // the black hole, and the sheet showed only the orbits' spiral.)
+            bool toneSheet = ringing && tonesOverlaid;
+            sheetMaterial.SetFloat("_Speed", toneSheet ? rippleLength * (float)Binary.Tone(2, 2, 0).Frequency : waveUnitsPerSecond);
+            // The tones: on the one sheet, added after the merger, each at its own height (of the peak's, as on the
+            // strip, so the sheet goes on from the merger's wave as the strip's white curve does), its crests a line in
+            // its colour on the sheet; their names side by side along its near edge, in their colours. Or each on its
+            // own sheet in a row after the full wave's, read as a sum, a sign between each.
             if (ringing && overlaidLaid != tonesOverlaid) LayTones();
             int slot = 0, count = 0;
             foreach (var mode in planeModes) if (mode.shown) count++;
             float fundamental = toneModes != null && toneModes.Count > 0 && toneModes[0] != null ? Mathf.Max(1e-6f, toneModes[0].loudness) : 1f;
             Vector3 across = Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.right;
-            bool together = ringing && tonesOverlaid;
-            float loudness = 0f;
-            for (int i = 0; i < planeModes.Count && i < MaxSheetTones; i++) if (planeModes[i].shown) loudness += Mathf.Abs(planeModes[i].loudness);
+            bool together = toneSheet;
+            float loudest = 1e-6f;
+            for (int i = 0; i < planeModes.Count && i < MaxSheetTones; i++) if (planeModes[i].shown) loudest = Mathf.Max(loudest, Mathf.Abs(planeModes[i].loudness));
             for (int i = 0; i < MaxSheetTones; i++)
             {
-                bool on = together && i < planeModes.Count && planeModes[i].shown && loudness > 0f;
+                bool on = together && i < planeModes.Count && planeModes[i].shown;
                 sheetToneM[i] = i < planeModes.Count ? planeModes[i].m : 0f;
-                sheetToneGain[i] = on ? planeModes[i].loudness / loudness : 0f;
+                sheetToneGain[i] = on ? planeModes[i].loudness : 0f;
+                Color tc = i < planeModes.Count ? ToneColour(toneModes.IndexOf(planeModes[i])) : Color.white;
+                // (Its crests' lines as bright as it is loud against the loudest, a faint one still seen.)
+                sheetToneColour[i] = new Vector4(tc.r, tc.g, tc.b, on ? Mathf.Lerp(0.35f, 1f, Mathf.Abs(planeModes[i].loudness) / loudest) : 0f);
             }
             sheetMaterial.SetFloat("_ToneCount", together ? Mathf.Min(planeModes.Count, MaxSheetTones) : 0f);
             sheetMaterial.SetFloatArray("_ToneM", sheetToneM);
             sheetMaterial.SetFloatArray("_ToneGain", sheetToneGain);
+            sheetMaterial.SetVectorArray("_ToneColor", sheetToneColour);
             for (int i = 0; i < tonePlanes.Count; i++)
             {
                 if (tonePlanes[i] == null) continue;
@@ -1820,7 +1835,7 @@ namespace Gwosc
                 // (The sign before it: = after the full wave, + between tones.)
                 Labels.Add((sourceRoot.transform.TransformPoint(RowStep * (slot - 0.5f)), slot == 1 ? "=" : "+", Color.white));
             }
-            if (ringing) Labels.Add((sourceRoot.transform.TransformPoint(tonesOverlaid ? -NearEdge * 1.1f : NearEdge), tonesOverlaid ? (count > 0 ? "After the merger: the tones\nchosen, added on one sheet" : "No tone chosen:\nnothing rings after the merger") : "The full wave\nthe tones added up", Color.white));
+            if (ringing) Labels.Add((sourceRoot.transform.TransformPoint(tonesOverlaid ? -NearEdge * 1.1f : NearEdge), tonesOverlaid ? (count > 0 ? "After the merger: one spacetime, the tones added;\neach tone's crests a line in its colour" : "No tone chosen:\nnothing rings after the merger") : "The full wave\nthe tones added up", Color.white));
             // (The sheet in its colour: dark where it is flat, lighter on the crests, darker in the troughs, pale lines.)
             Color c = sheetColour;
             sheetMaterial.SetColor("_Color", new Color(c.r * 0.3f, c.g * 0.3f, c.b * 0.3f, 0.85f));
@@ -2082,16 +2097,16 @@ namespace Gwosc
             float h = (float)(Binary.Strain(t - late) / Binary.PeakAmplitude);
             // (An arm of 4 km changes by a thousandth of a proton's width; drawn here as half a unit of 8.)
             float shift = 0.45f * h;
-            // (On a pendulum: a mass moved along its arm rises a little on the arc of its wires, which lean with it.)
-            float rise = WireLength - Mathf.Sqrt(WireLength * WireLength - shift * shift);
-            etmX.localPosition = new Vector3(Arm + shift, rise, 0f); etmY.localPosition = new Vector3(0f, rise, Arm - shift);
-            beamX.SetPosition(0, Vector3.zero); beamX.SetPosition(1, new Vector3(Arm + shift, rise, 0f));
-            beamY.SetPosition(0, Vector3.zero); beamY.SetPosition(1, new Vector3(0f, rise, Arm - shift));
+            // (The mass slides along its arm, its wires leaning: free along the beam, it does not swing; the rise on the
+            // arc of its wires, drawn once, is of the order of 1e-36 m.)
+            etmX.localPosition = new Vector3(Arm + shift, 0f, 0f); etmY.localPosition = new Vector3(0f, 0f, Arm - shift);
+            beamX.SetPosition(0, Vector3.zero); beamX.SetPosition(1, new Vector3(Arm + shift, 0f, 0f));
+            beamY.SetPosition(0, Vector3.zero); beamY.SetPosition(1, new Vector3(0f, 0f, Arm - shift));
             for (int side = 0; side < 2; side++)
             {
                 float z = side == 0 ? -MirrorRadius : MirrorRadius;
-                wiresX[side].SetPosition(1, new Vector3(Arm + shift, rise, z));
-                wiresY[side].SetPosition(1, new Vector3(z, rise, Arm - shift));
+                wiresX[side].SetPosition(1, new Vector3(Arm + shift, 0f, z));
+                wiresY[side].SetPosition(1, new Vector3(z, 0f, Arm - shift));
             }
 
             float phase = 2.6f * h, lightOut = Mathf.Sin(0.5f * phase); lightOut *= lightOut;
