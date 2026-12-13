@@ -54,7 +54,7 @@ namespace Gwosc
         [System.NonSerialized] string catalogue;
         [System.NonSerialized] List<string> catalogues, eventNames;
         [System.NonSerialized] bool asked;
-        readonly List<Label> tags = new(), rowTitles = new();
+        readonly List<Label> tags = new(), rowTitles = new(), signs = new();
         int rowsShown = -1;
         float yaw, pitch, zoom = 1f;
         Vector3 slide, lastPointer;
@@ -118,7 +118,7 @@ namespace Gwosc
         {
             var root = GetComponent<UIDocument>().rootVisualElement;
             if (root == null || director == null) return;
-            root.Clear(); tags.Clear(); rowTitles.Clear(); rowsShown = -1;
+            root.Clear(); tags.Clear(); rowTitles.Clear(); signs.Clear(); rowsShown = -1;
             if (styleSheet != null) root.styleSheets.Add(styleSheet);
             screen = new VisualElement { pickingMode = PickingMode.Ignore };
             screen.AddToClassList("hud");
@@ -382,11 +382,26 @@ namespace Gwosc
             else if (director.stage == MergerStage.Tones)
             {
                 panel.Add(Lbl("TONES", "section"));
-                // How they are laid out: all on one sheet, or a row read as a sum.
+                // How they are laid out: a row read as a sum (the full wave = a tone + another + ...), all added on one
+                // sheet, or each on its own grid laid over the others in the same place, not added.
                 var layout = El("preset-row", "seg");
+                layout.Add(Btn("As a sum", director.toneLayout == MergerToneLayout.Row, () => { director.LayOutTones(MergerToneLayout.Row); Build(); }));
                 layout.Add(Btn("One sheet", director.toneLayout == MergerToneLayout.Sheet, () => { director.LayOutTones(MergerToneLayout.Sheet); Build(); }));
-                layout.Add(Btn("In a row", director.toneLayout == MergerToneLayout.Row, () => { director.LayOutTones(MergerToneLayout.Row); Build(); }));
+                layout.Add(Btn("Overlaid", director.toneLayout == MergerToneLayout.Overlay, () => { director.LayOutTones(MergerToneLayout.Overlay); Build(); }));
                 panel.Add(layout);
+                // Overlaid, how far each grid is lifted over the one before: 0, all in the same place.
+                if (director.toneLayout == MergerToneLayout.Overlay)
+                {
+                    var offsetRow = El("slider-row");
+                    offsetRow.Add(Lbl("Apart", "slider-name"));
+                    var offset = new Slider(0f, 20f) { value = director.toneOffset };
+                    offset.AddToClassList("slider");
+                    offset.tooltip = "How far each tone's grid is lifted over the one before, in the sheet's squares; 0, all in the same place";
+                    var offsetValue = Lbl($"{director.toneOffset:0}", "slider-value");
+                    offset.RegisterValueChangedCallback(e => { director.OffsetTones(Mathf.Round(e.newValue)); offsetValue.text = $"{director.toneOffset:0}"; });
+                    offsetRow.Add(offset); offsetRow.Add(offsetValue);
+                    panel.Add(offsetRow);
+                }
                 // Each tone of the list: shown or hidden, in its colour, and taken out with the cross.
                 var modes = director.toneModes ?? new List<MergerToneMode>();
                 for (int i = 0; i < modes.Count; i++)
@@ -1205,6 +1220,35 @@ namespace Gwosc
                 }
             }
             for (int i = used; i < tags.Count; i++) tags[i].style.display = DisplayStyle.None;
+            // The Tones view's sum: its signs between the sheets, large, whatever the names (the sum is the view).
+            int signed = 0;
+            if (place && root?.panel != null)
+                foreach (var (at, text, shown) in director.Signs)
+                {
+                    if (cam.WorldToViewportPoint(at).z <= 0f) continue;
+                    Vector2 where = RuntimePanelUtils.CameraTransformWorldToPanel(root.panel, at, cam);
+                    if (covers.Exists(c => c.Contains(where))) continue;
+                    if (signed == signs.Count) signs.Add(Sign());
+                    var sign = signs[signed++];
+                    sign.style.left = where.x; sign.style.top = where.y;
+                    if (sign.text != text) sign.text = text;
+                    sign.style.opacity = shown;
+                    sign.style.display = DisplayStyle.Flex;
+                }
+            for (int i = signed; i < signs.Count; i++) signs[i].style.display = DisplayStyle.None;
+        }
+
+        // A sign of the sum, large and white, centred where it goes; kept, so the bar does not put it away with the panels.
+        Label Sign()
+        {
+            var l = new Label { pickingMode = PickingMode.Ignore };
+            l.AddToClassList(SimHudBar.KeepClass);
+            l.style.position = Position.Absolute; l.style.fontSize = 46; l.style.unityFontStyleAndWeight = FontStyle.Bold;
+            l.style.color = Color.white; l.style.whiteSpace = WhiteSpace.NoWrap; l.style.unityTextAlign = TextAnchor.MiddleCenter;
+            l.style.translate = new Translate(Length.Percent(-50f), Length.Percent(-50f));
+            l.style.textShadow = new TextShadow { offset = new Vector2(0f, 2f), blurRadius = 6f, color = new Color(0f, 0f, 0f, 0.9f) };
+            screen.Add(l);
+            return l;
         }
     }
 }

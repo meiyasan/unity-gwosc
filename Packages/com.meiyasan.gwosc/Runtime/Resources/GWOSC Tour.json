@@ -242,7 +242,7 @@
         {
           "component": "MergerDirector",
           "method": "toneLayout",
-          "argument": "Sheet"
+          "argument": "Row"
         },
         {
           "component": "MergerDirector",

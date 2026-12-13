@@ -2,10 +2,11 @@
 // Each mass dents the sheet; the wave is a two-armed spiral, cos(2 theta - phase(t - r / speed)): the sheet at a
 // distance shows what left the pair a while ago, so the chirp is seen as ripples closing up on each other. Phase and
 // size at each time come from a texture (_Wave: r size 0 to 1, g phase in radians) over _Start to _End seconds.
-// With _ToneCount tones (the Tones view's one sheet), what leaves after the peak is their sum instead: each a row of
+// With _ToneCount tones (the Tones view's full wave, on one sheet or first in the row), what leaves after the peak is their sum instead: each a row of
 // _Tones (size and phase over the same seconds), with its arms (_ToneM) and its height (_ToneGain, of the peak's).
 // The sheet's relief is that sum, one spacetime; each tone's own crests are drawn on it as lines in its colour
-// (_ToneColor, its alpha 0 for a tone not shown), so the tones are seen laid over one another.
+// (_ToneColor, its alpha 0 for a tone not shown), so the tones are seen laid over one another. With _Show a sheet is
+// drawn only where what left at the peak has come (1: a tone's own grid, laid over the others) or has not yet (-1).
 Shader "GWOSC/Spacetime"
 {
     Properties
@@ -28,6 +29,7 @@ Shader "GWOSC/Spacetime"
         [HideInInspector] _Near ("Near", Float) = 1.5
         [HideInInspector] _Half ("Half", Float) = 30
         [HideInInspector] _ToneCount ("Tone count", Float) = 0
+        [HideInInspector] _Show ("Show (0 all, 1 where the peak's wave has come, -1 where it has not yet)", Float) = 0
         [HideInInspector] _BodyA ("Body A", Vector) = (0, 0, 0, 1)
         [HideInInspector] _BodyB ("Body B", Vector) = (0, 0, 0, 1)
     }
@@ -46,7 +48,7 @@ Shader "GWOSC/Spacetime"
 
             sampler2D _Wave;
             float4 _Color, _Line, _BodyA, _BodyB, _Crest, _Trough;
-            float _Cell, _T, _Start, _End, _Speed, _Ripple, _Near, _Half, _M;
+            float _Cell, _T, _Start, _End, _Speed, _Ripple, _Near, _Half, _M, _Show;
             sampler2D _Tones;
             float _ToneCount, _ToneM[8], _ToneGain[8];
             float4 _ToneColor[8];
@@ -126,6 +128,13 @@ Shader "GWOSC/Spacetime"
                     }
                 }
                 col.a *= 1 - smoothstep(_Half * 0.7, _Half, length(i.flat.xz));
+                // (The Tones view's grids laid over one another: each tone's drawn where what left at the peak has come,
+                // the full wave's where it has not yet, so it hands over to them as the front runs out.)
+                if (abs(_Show) > 0.5)
+                {
+                    float came = smoothstep(-0.0005, 0.0005, _T - length(i.flat.xz) / _Speed);
+                    col.a *= _Show > 0 ? came : 1 - came;
+                }
                 return col;
             }
             ENDCG

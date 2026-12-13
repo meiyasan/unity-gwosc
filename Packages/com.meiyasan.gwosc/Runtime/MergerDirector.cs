@@ -12,9 +12,11 @@ namespace Gwosc
     /// <summary>The story's four views: the pair merging, the wave crossing the Earth, an interferometer feeling it, the remnant's tones.</summary>
     public enum MergerStage { Source, Earth, Detector, Tones }
 
-    /// <summary>How the Tones view lays out the remnant's tones after the merger: all added on the one sheet, each
-    /// tone's crests a line in its colour; or each on a sheet of its own in a row read as a sum.</summary>
-    public enum MergerToneLayout { Sheet, Row }
+    /// <summary>How the Tones view lays out the remnant's tones after the merger: each on a sheet of its own, in a row
+    /// read as a sum (the full wave = a tone + another + ..., each sheet with the remnant at its middle); all added
+    /// on the one sheet, each tone's crests a line in its colour; or each on a grid of its own, the grids laid over one
+    /// another in the same place, not added (lifted apart by <see cref="MergerDirector.toneOffset"/>).</summary>
+    public enum MergerToneLayout { Sheet, Row, Overlay }
 
     /// <summary>An event from GWOSC's catalogue: masses at the source (suns), redshift, distance (Mpc), the observatories with data.</summary>
     [System.Serializable]
@@ -263,7 +265,8 @@ namespace Gwosc
         [Tooltip("The clock: its speed against the event's time. Made again for each view unless Own curve is on.")] public SimTimeWarp warp = new();
         [Tooltip("Keep the curve as edited here instead of the view's own.")] public bool ownCurve;
         [Tooltip("The remnant's tones in the last view: any (l, m, n) with l from 2 to 4, m from 0 to l, n from 0 to 2. The first is the fundamental (2,2,0), what the others' loudness is told against.")] public List<MergerToneMode> toneModes = DefaultTones();
-        [Tooltip("How the Tones view lays out the tones shown after the merger (choose them in the side menu). Sheet: added on the one sheet, each tone's crests a line in its colour. Row: each on a sheet of its own in a row read as a sum.")] public MergerToneLayout toneLayout = MergerToneLayout.Sheet;
+        [Tooltip("How the Tones view lays out the tones shown after the merger (choose them in the side menu). Row: each on a sheet of its own with the remnant at its middle, in a row read as a sum, the full wave = a tone + another + ..., all running out at one speed so the sum holds at every point. Sheet: added on the one sheet, each tone's crests a line in its colour. Overlay: each on a grid of its own in its colour, at its own height of the peak's, the grids in the same place one over another, not added (Tone Offset lifts them apart).")] public MergerToneLayout toneLayout = MergerToneLayout.Row;
+        [Tooltip("Overlay: how far each tone's grid is lifted over the one before, in the sheet's squares; 0, all in the same place.")] [Range(0f, 20f)] public float toneOffset;
         /// <summary>The tones added on the one sheet: <see cref="toneLayout"/> is Sheet (set false: Row).</summary>
         public bool tonesOverlaid { get => toneLayout == MergerToneLayout.Sheet; set => toneLayout = value ? MergerToneLayout.Sheet : MergerToneLayout.Row; }
         [Tooltip("In the Earth and Interferometer views, each observatory's own recording from GWOSC (its 32 s around the event, whitened and band-passed, the model fitted to it), downloaded once and kept in the cache; off, or where GWOSC has none, the model in simulated noise.")] public bool recordedStrain = true;
@@ -324,6 +327,10 @@ namespace Gwosc
         public float SpectrogramQ { get; private set; } = 8f;
         public float DrawnTo { get; private set; }
         public readonly List<(Vector3 at, string text, Color colour)> Labels = new();
+        /// <summary>The Tones view's sum, in its row: its signs between the sheets (=, +, the height each tone starts
+        /// at, of the peak's), where they go in the world, and how far shown (they come in as the tones start). Shown
+        /// whatever the names.</summary>
+        public readonly List<(Vector3 at, string text, float shown)> Signs = new();
         public Vector3 ViewTarget { get; private set; }
         public float ViewDistance { get; private set; } = 30f;
         public float ViewYaw { get; private set; }
@@ -405,11 +412,14 @@ namespace Gwosc
             new MergerToneMode { l = 4, m = 4, n = 0, loudness = 0.12f, phase = 0.5f },
         };
         /// <summary>The Tones view as a sum read across: the full wave's sheet, then each tone's, so far apart (in the
-        /// sheet's own units), along the screen's width as the view's yaw has it; the whole row drawn at this scale.</summary>
-        public const float ToneSpacing = 46f, ToneYaw = 20f, ToneRowScale = 0.45f;
+        /// sheet's own units: apart, with room for the sign between them), along the screen's width as the view's yaw
+        /// has it; the whole row drawn at this scale.</summary>
+        public const float ToneSpacing = 86f, ToneYaw = 20f, ToneRowScale = 0.45f;
         static Vector3 RowStep => Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.right * ToneSpacing;
         // (A sheet and its material for each tone of the list there is a fit for, in the list's order.)
         readonly List<Transform> tonePlanes = new();
+        // (The remnant at each tone's sheet's middle, as at the full wave's: it is the hole that rings so.)
+        readonly List<Transform> toneHoles = new();
         readonly List<MergerToneMode> planeModes = new();
         // (A sheet's edge nearest the camera of the Tones view, from its middle: where its name goes.)
         static Vector3 NearEdge => Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.back * 24f;
@@ -493,6 +503,8 @@ namespace Gwosc
         bool skipIntro;
         float sourceKmPerUnit = 150f, waveUnitsPerSecond = 200f, sourceFrom, ringEnd;
         const float SheetHalf = 30f, GlobeRadius = 3f, Arm = 8f;
+        // (How high the full wave's sheet rises at its peak, in squares; the overlaid tones' grids rise as high at theirs.)
+        const float SheetRipple = 1.1f;
 
         // (From the list, not the event in use: the panel asks before this component has woken.)
         Preset Chosen => Fetched != null ? OfCatalogue(Fetched) : presets[Mathf.Clamp((int)merger, 0, presets.Length - 1)];
@@ -868,7 +880,7 @@ namespace Gwosc
             sheetMaterial.SetTexture("_Wave", waveTexture);
             sheetMaterial.SetFloat("_Start", sourceFrom); sheetMaterial.SetFloat("_End", end);
             sheetMaterial.SetFloat("_Speed", waveUnitsPerSecond); sheetMaterial.SetFloat("_Half", SheetHalf);
-            sheetMaterial.SetFloat("_Cell", 1f); sheetMaterial.SetFloat("_Ripple", 1.1f); 
+            sheetMaterial.SetFloat("_Cell", 1f); sheetMaterial.SetFloat("_Ripple", SheetRipple);
 
             bool ns = preset.neutron;
             // A black hole is black, with a thin pale rim (the light that grazes it); a neutron star shines blue-white,
@@ -886,7 +898,7 @@ namespace Gwosc
             // its own ringing alone (the (4,4,0) with four arms), read across as a sum: full = (2,2,0) + (2,2,1) + ...;
             // or, overlaid, each laid over the full wave's sheet (ShowSource).
             // (Under the main sheet they were hidden by it.)
-            tonePlanes.Clear(); toneMats.Clear(); planeModes.Clear();
+            tonePlanes.Clear(); toneMats.Clear(); planeModes.Clear(); toneHoles.Clear();
             var modes = ValidTones;
             for (int i = 0; i < modes.Count; i++)
             {
@@ -903,8 +915,11 @@ namespace Gwosc
                 for (int j = 0; j < samples; j++)
                 {
                     double t = sourceFrom + (end - sourceFrom) * (j + 0.5) / samples;
-                    // (Each at its own full height, so a faint tone is seen too: its share is in its label.)
-                    px[j] = t < 0 ? new Color(0f, 0f, 0f, 1f) : new Color((float)System.Math.Exp(-t / tone.DecayTime), (float)(2.0 * System.Math.PI * tone.Frequency * t + mode.phase), 0f, 1f);
+                    // (Each at its own full height, so a faint tone is seen too: its share is in its sign. It starts over
+                    // the half millisecond each side of the peak, as the full wave's sheet hands over to the tones: it
+                    // started at once, a step that ran out over its sheet.)
+                    double ramp = System.Math.Clamp((t + 0.0005) / 0.001, 0.0, 1.0); ramp = ramp * ramp * (3.0 - 2.0 * ramp);
+                    px[j] = new Color((float)(ramp * System.Math.Exp(-System.Math.Max(t, 0.0) / tone.DecayTime)), (float)(2.0 * System.Math.PI * tone.Frequency * t + mode.phase), 0f, 1f);
                 }
                 tex.SetPixels(px); tex.Apply(false);
                 mat.SetTexture("_Wave", tex);
@@ -920,6 +935,7 @@ namespace Gwosc
                 mat.SetColor("_Crest", Color.Lerp(c, Color.white, 0.25f));
                 mat.SetColor("_Trough", c * 0.25f);
                 tonePlanes.Add(plane.transform); toneMats.Add(mat); planeModes.Add(mode);
+                toneHoles.Add(Part($"Remnant {mode.Name}", plane.transform, PrimitiveType.Sphere, Vector3.zero, Vector3.one, remnantMat));
                 plane.SetActive(false);
             }
             // The same tones for the one sheet: a row each of the texture (size and phase over the sheet's seconds).
@@ -1325,8 +1341,11 @@ namespace Gwosc
         /// <summary>The Tones view as a row read as a sum (false) or each tone laid over the full wave (true).</summary>
         public void OverlayTones(bool on) => LayOutTones(on ? MergerToneLayout.Sheet : MergerToneLayout.Row);
 
-        /// <summary>The Tones view's tones on one sheet or in a row.</summary>
+        /// <summary>The Tones view's tones on one sheet, in a row or each on its grid laid over the others.</summary>
         public void LayOutTones(MergerToneLayout layout) { toneLayout = layout; LayTones(); }
+
+        /// <summary>The overlaid grids lifted apart by so many squares each (0: all in the same place).</summary>
+        public void OffsetTones(float offset) { toneOffset = Mathf.Clamp(offset, 0f, 20f); LayTones(); }
 
         // (The whole drawn smaller for the row, as it is long.)
         float ToneScale => toneLayout == MergerToneLayout.Row ? ToneRowScale : 1f;
@@ -1334,9 +1353,10 @@ namespace Gwosc
         // The sheets laid out as Tones Overlaid says, and the view on them; done again when it changes, however it
         // is set (the panel, the Inspector, a tour step and the tour putting it back).
         MergerToneLayout laidOut;
+        float laidOffset;
         void LayTones()
         {
-            laidOut = toneLayout;
+            laidOut = toneLayout; laidOffset = toneOffset;
             if (stage != MergerStage.Tones) return;
             if (sourceRoot != null) sourceRoot.transform.localScale = Vector3.one * ToneScale;
             ToneView();
@@ -1350,8 +1370,19 @@ namespace Gwosc
             foreach (var t in ValidTones) if (t.shown) shown++;
             ViewYaw = ToneYaw; ViewPitch = 32f;
             if (toneLayout == MergerToneLayout.Sheet) { ViewTarget = Vector3.zero; ViewDistance = SourceViewDistance * 1.25f; return; }
+            // (Overlaid: at the grids as at the one sheet; lifted apart, at the middle of the pile and further back as
+            // it is higher.)
+            if (toneLayout == MergerToneLayout.Overlay)
+            {
+                float high = shown * toneOffset;
+                ViewTarget = Vector3.up * (0.5f * high); ViewDistance = SourceViewDistance * 1.25f + 2.4f * high;
+                return;
+            }
+            // (In a row: the whole row and its signs in view at the camera's 40 degrees, a little over it.)
+            float wide = (shown * ToneSpacing + 2f * SheetHalf) * ToneRowScale;
             ViewTarget = RowStep * (0.5f * shown * ToneRowScale);
-            ViewDistance = 68f * Mathf.Max(1f, (shown + 1) / 4f);
+            ViewPitch = 34f;
+            ViewDistance = 0.9f * wide + 10f;
         }
 
         /// <summary>The pitch the sound is heard at: <see cref="pitch"/>, or the event's own (<see cref="AutoPitch"/>)
@@ -1745,7 +1776,7 @@ namespace Gwosc
             if (Binary == null || sourceRoot == null) return;
             double t = System.Math.Min(warp.Time, To);
             DrawnTo = (float)t;
-            Labels.Clear(); LabelsArePair = false;
+            Labels.Clear(); LabelsArePair = false; Signs.Clear();
             switch (stage)
             {
                 case MergerStage.Source: ShowSource(t, false); break;
@@ -1810,30 +1841,40 @@ namespace Gwosc
             // (On the one sheet of the Tones view the wave runs out one ripple length a cycle of the fundamental, as
             // each tone's own sheet does: at the inspiral's speed the ringing spread 3 units in 16 ms, all of it under
             // the black hole, and the sheet showed only the orbits' spiral.)
+            // (The same speed for the tones' own sheets in the row: so each point of the full wave's is the sum of the
+            // same points of theirs, each at its share.)
+            float toneSpeed = rippleLength * (float)Binary.Tone(2, 2, 0).Frequency;
             bool toneSheet = ringing && toneLayout == MergerToneLayout.Sheet;
-            sheetMaterial.SetFloat("_Speed", toneSheet ? rippleLength * (float)Binary.Tone(2, 2, 0).Frequency : waveUnitsPerSecond);
+            sheetMaterial.SetFloat("_Speed", ringing ? toneSpeed : waveUnitsPerSecond);
             // The tones: on the one sheet, added after the merger, each at its own height (of the peak's, as on the
             // strip, so the sheet goes on from the merger's wave as the strip's white curve does), its crests a line in
             // its colour on the sheet; their names side by side along its near edge, in their colours. Or each on its
             // own sheet in a row after the full wave's, read as a sum, a sign between each.
-            if (ringing && laidOut != toneLayout) LayTones();
+            if (ringing && (laidOut != toneLayout || laidOffset != toneOffset)) LayTones();
             int slot = 0, count = 0;
             foreach (var mode in planeModes) if (mode.shown) count++;
             float fundamental = toneModes != null && toneModes.Count > 0 && toneModes[0] != null ? Mathf.Max(1e-6f, toneModes[0].loudness) : 1f;
             Vector3 across = Quaternion.Euler(0f, ToneYaw, 0f) * Vector3.right;
-            bool together = toneSheet;
+            // (After the peak the full wave's sheet is the tones shown, added, on the one sheet and in the row: in the
+            // row too, so each of its points is the sum of the tones' sheets' at the same place, each at its height;
+            // their crests' lines only on the one sheet.)
+            // (Overlaid, the tones are not added: the full wave's sheet hands over to nothing inside, the orbits' wave
+            // still running out beyond, and the tones go on on their own grids.)
+            bool together = ringing, overlaid = toneLayout == MergerToneLayout.Overlay;
             float loudest = 1e-6f;
             for (int i = 0; i < planeModes.Count && i < MaxSheetTones; i++) if (planeModes[i].shown) loudest = Mathf.Max(loudest, Mathf.Abs(planeModes[i].loudness));
             for (int i = 0; i < MaxSheetTones; i++)
             {
                 bool on = together && i < planeModes.Count && planeModes[i].shown;
                 sheetToneM[i] = i < planeModes.Count ? planeModes[i].m : 0f;
-                sheetToneGain[i] = on ? planeModes[i].loudness : 0f;
+                sheetToneGain[i] = on && !overlaid ? planeModes[i].loudness : 0f;
                 Color tc = i < planeModes.Count ? ToneColour(toneModes.IndexOf(planeModes[i])) : Color.white;
                 // (Its crests' lines as bright as it is loud against the loudest, a faint one still seen.)
-                sheetToneColour[i] = new Vector4(tc.r, tc.g, tc.b, on ? Mathf.Lerp(0.35f, 1f, Mathf.Abs(planeModes[i].loudness) / loudest) : 0f);
+                sheetToneColour[i] = new Vector4(tc.r, tc.g, tc.b, on && toneSheet ? Mathf.Lerp(0.35f, 1f, Mathf.Abs(planeModes[i].loudness) / loudest) : 0f);
             }
             sheetMaterial.SetFloat("_ToneCount", together ? Mathf.Min(planeModes.Count, MaxSheetTones) : 0f);
+            // (Overlaid, the full wave's sheet goes where the tones' grids come, as the peak's front runs out.)
+            sheetMaterial.SetFloat("_Show", ringing && overlaid ? -1f : 0f);
             sheetMaterial.SetFloatArray("_ToneM", sheetToneM);
             sheetMaterial.SetFloatArray("_ToneGain", sheetToneGain);
             sheetMaterial.SetVectorArray("_ToneColor", sheetToneColour);
@@ -1854,24 +1895,48 @@ namespace Gwosc
                     Labels.Add((sourceRoot.transform.TransformPoint(at), $"{mode.Name}\n{tone.Frequency:0} Hz, {tone.DecayTime * 1000.0:0.0} ms\nx {mode.loudness / fundamental:0.##}", colour));
                     continue;
                 }
-                tonePlanes[i].localPosition = RowStep * slot;
-                toneMats[i].SetColor("_Color", new Color(colour.r * 0.3f, colour.g * 0.3f, colour.b * 0.3f, 0.7f));
+                // (Overlaid: in the same place, each lifted over the one before by the offset; at its own height of the
+                // peak's, as on the full wave's sheet, so the grids are the parts the one sheet adds; paler, so those
+                // under it show through, drawn in their order whatever their distance to the eye. In the row: each at
+                // its full height, so a faint tone is seen too, its share in its sign.)
+                tonePlanes[i].localPosition = overlaid ? Vector3.up * (toneOffset * slot) : RowStep * slot;
+                toneMats[i].SetColor("_Color", new Color(colour.r * 0.3f, colour.g * 0.3f, colour.b * 0.3f, overlaid ? 0.35f : 0.7f));
+                toneMats[i].SetFloat("_Ripple", overlaid ? SheetRipple * mode.loudness : 1.4f);
+                toneMats[i].renderQueue = 3001 + slot;
+                toneMats[i].SetFloat("_Show", overlaid ? 1f : 0f);
                 toneMats[i].SetFloat("_T", (float)t);
-                // (Each at its own speed, one ripple length a cycle of its own.)
-                toneMats[i].SetFloat("_Speed", rippleLength * (float)tone.Frequency);
-                string about = $"{mode.Name}\n{tone.Frequency:0} Hz, decay {tone.DecayTime * 1000.0:0.0} ms\nx {mode.loudness / fundamental:0.##} of the fundamental";
+                toneMats[i].SetFloat("_Speed", toneSpeed);
+                // (The remnant at its middle, as at the full wave's.)
+                if (i < toneHoles.Count && toneHoles[i] != null)
+                {
+                    toneHoles[i].gameObject.SetActive(remnant.gameObject.activeSelf);
+                    toneHoles[i].localPosition = remnant.localPosition; toneHoles[i].localRotation = remnant.localRotation; toneHoles[i].localScale = remnant.localScale;
+                }
+                if (overlaid)
+                {
+                    // (Their names side by side along the near edge, as on the one sheet, each at its grid's height.)
+                    Vector3 at = NearEdge * 1.2f + across * (SheetHalf * 1.6f * ((slot - 0.5f) / count - 0.5f)) + tonePlanes[i].localPosition;
+                    Labels.Add((sourceRoot.transform.TransformPoint(at), $"{mode.Name}\n{tone.Frequency:0} Hz, {tone.DecayTime * 1000.0:0.0} ms\nx {mode.loudness / fundamental:0.##}", colour));
+                    continue;
+                }
+                string about = $"{mode.Name}\n{tone.Frequency:0} Hz, decay {tone.DecayTime * 1000.0:0.0} ms";
                 Labels.Add((sourceRoot.transform.TransformPoint(tonePlanes[i].localPosition + NearEdge), about, colour));
-                // (The sign before it: = after the full wave, + between tones.)
-                Labels.Add((sourceRoot.transform.TransformPoint(RowStep * (slot - 0.5f)), slot == 1 ? "=" : "+", Color.white));
+                // (The sign before it: = after the full wave, + between tones, with the height the tone starts at, of
+                // the peak's: each sheet is drawn at its own full height, so a faint tone is seen too. Shown as the
+                // tones start: before the peak the full wave is the orbit's, no sum of tones.)
+                float signed = Mathf.SmoothStep(0f, 1f, (float)((t + 0.0005) / 0.002));
+                if (signed > 0.01f) Signs.Add((sourceRoot.transform.TransformPoint(RowStep * (slot - 0.5f)), $"{(slot == 1 ? "=" : "+")} {mode.loudness:0.##}×", signed));
             }
             if (ringing)
             {
                 string none = "No tone chosen:\nnothing rings after the merger";
                 if (toneLayout == MergerToneLayout.Sheet) Labels.Add((sourceRoot.transform.TransformPoint(-NearEdge * 1.1f), count > 0 ? "After the merger: one spacetime, the tones added;\neach tone's crests a line in its colour" : none, Color.white));
-                else Labels.Add((sourceRoot.transform.TransformPoint(NearEdge), "The full wave\nthe tones added up", Color.white));
+                else if (overlaid) Labels.Add((sourceRoot.transform.TransformPoint(-NearEdge * 1.1f), count > 0 ? "After the merger: each tone on its own grid,\nlaid over one another, not added" : none, Color.white));
+                else Labels.Add((sourceRoot.transform.TransformPoint(NearEdge), count > 0 ? "The full wave:\nthe sheets after it added" : none, Color.white));
             }
-            // (The sheet in its colour: dark where it is flat, lighter on the crests, darker in the troughs, pale lines.)
-            Color c = sheetColour;
+            // (The sheet in its colour: dark where it is flat, lighter on the crests, darker in the troughs, pale lines.
+            // In the row after the merger, white as the full wave's curve on the strip, told from the tones' colours.)
+            Color c = ringing && toneLayout == MergerToneLayout.Row ? new Color(0.82f, 0.85f, 0.9f) : sheetColour;
             sheetMaterial.SetColor("_Color", new Color(c.r * 0.3f, c.g * 0.3f, c.b * 0.3f, 0.85f));
             sheetMaterial.SetColor("_Line", Color.Lerp(c, Color.white, 0.6f));
             sheetMaterial.SetColor("_Crest", Color.Lerp(c, Color.white, 0.3f));
