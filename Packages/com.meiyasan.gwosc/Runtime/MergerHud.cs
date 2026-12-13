@@ -264,12 +264,8 @@ namespace Gwosc
             string[] names = { "Merger", "Earth", "Interferometer", "Tones" };
             foreach (MergerStage s in Enum.GetValues(typeof(MergerStage))) { var view = s; views.Add(Btn(names[(int)s], director.stage == s, () => director.View(view))); }
             panel.Add(views);
-            var auto = new Toggle("Play the views in turn, round and round") { value = director.autoAdvance };
-            auto.AddToClassList("toggle");
-            auto.RegisterValueChangedCallback(e => director.autoAdvance = e.newValue);
-            panel.Add(auto);
             // (For a clean picture: the card at the top left and the names on the scene can be put away.)
-            var cardToggle = new Toggle("Show the event's card (with the menu put away)") { value = eventCard };
+            var cardToggle = new Toggle("Show the event's card") { value = eventCard };
             cardToggle.AddToClassList("toggle");
             cardToggle.RegisterValueChangedCallback(e => eventCard = e.newValue);
             panel.Add(cardToggle);
@@ -506,7 +502,10 @@ namespace Gwosc
             });
             bar.Add(pause);
             bar.Add(Icon("Back to the start of this view; again at once: the view before (Left Arrow key)", Back, (p, c, u) => ToStart(p, c, u)));
-            loop = Icon("Repeat: start the view again each time it ends", () => director.loop = !director.loop, (p, c, u) => Repeat(p, c, u));
+            // The views round and round: each goes on to the next as it ends (lit), or stays at its end, the bar's step
+            // on lit in yellow (put out). (It repeated the view shown; Play at a view's end does that. The side menu's
+            // switch for the views in turn is this button now.)
+            loop = Icon("The views in turn, round and round: each goes on to the next as it ends (off: a view stays at its end)", () => director.autoAdvance = !director.autoAdvance, (p, c, u) => Repeat(p, c, u));
             bar.Add(loop);
             // The names on the scene, shown or put away (the side menu's switch, at hand on the strip: lit while
             // shown; the strip stays while Learn is open, the side menu does not).
@@ -1040,11 +1039,11 @@ namespace Gwosc
         {
             if (director == null || screen == null) return;
             if (shown != Key()) { yaw = pitch = 0f; zoom = 1f; slide = Vector3.zero; Build(); }
-            string barNow = $"{director.playing}/{director.Finished}/{director.loop}/{director.evenPace}/{sceneNames}";
+            string barNow = $"{director.playing}/{director.Finished}/{director.autoAdvance}/{director.evenPace}/{sceneNames}";
             if (barNow != barShown)
             {
                 barShown = barNow;
-                loop.EnableInClassList("on", director.loop);
+                loop.EnableInClassList("on", director.autoAdvance);
                 // (The pace changed in place, here and in the side menu: the whole HUD built again for it flickered.)
                 paceButton.tooltip = PaceTip; paceButton.MarkDirtyRepaint();
                 slowButton?.EnableInClassList("on", !director.evenPace); evenButton?.EnableInClassList("on", director.evenPace);
@@ -1084,7 +1083,7 @@ namespace Gwosc
             if (caption.text != director.Caption) caption.text = director.Caption;
             if (strainNote.text != director.StrainNote) { strainNote.text = director.StrainNote; strainNote.style.display = string.IsNullOrEmpty(director.StrainNote) ? DisplayStyle.None : DisplayStyle.Flex; }
             Hearing();
-            card.text = director.Intro > 0f ? director.Caption : "";
+            card.text = director.Intro > 0f ? director.IntroCard : "";
             canvas.MarkDirtyRepaint();
             Spectro(); spectro.MarkDirtyRepaint(); Handles(); Banner();
             if (!Application.isPlaying || cam == null) { Tags(false); return; }

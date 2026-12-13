@@ -247,10 +247,9 @@ namespace Gwosc
         public MergerEvent merger = MergerEvent.GW150914;
         public MergerStage stage = MergerStage.Source;
         public bool playing = true;
-        [Tooltip("The story plays by itself: each view goes on to the next when it is over, and after the tones the merger starts again, round and round (off: it waits for the Right Arrow key or a view chosen in the side menu, so there is time to talk).")] public bool autoAdvance = true;
-        [Tooltip("A view that is over starts again by itself, round and round.")] public bool loop;
-        [Tooltip("A view that is over waits, the bar's step on lit in yellow, while someone is at the mouse or the keys. Left alone this many seconds (nobody there: an attract mode), the story goes on by itself.")] [Range(2f, 120f)] public float attractAfter = 20f;
-        [Tooltip("Left alone, a view that is over is still held this many seconds before the next one, so its end is seen.")] [Range(0f, 30f)] public float attractHold = 6f;
+        [Tooltip("The views go round: each view, once over and held Attract Hold seconds, goes on to the next, and after the tones the merger starts again (the strip's loop button). Off: a view that is over stays, the bar's step on lit in yellow, until the next is asked for (the step on, the Right Arrow key or a view chosen in the side menu).")] public bool autoAdvance = true;
+        [Tooltip("A view that is over starts again by itself, round and round (the views going round is Auto Advance).")] public bool loop;
+        [Tooltip("With the views going round, a view that is over is held this many seconds before the next one, so its end is seen.")] [Range(0f, 30f)] public float attractHold = 3f;
         [Tooltip("The interferometer shown in the Interferometer view: one of the event's observatories, in their order of arrival.")] [Observatory] public int detector;
         [Tooltip("More events, from GWOSC's catalogue; one fetched by its name is added to them.")] public List<MergerCustom> events = Catalogue();
         [Tooltip("Which of those is in use, when one is.")] public int chosen;
@@ -308,6 +307,9 @@ namespace Gwosc
         public bool Finished => warp.Time >= To;
         public float Intro { get; private set; }
         public string Caption { get; private set; } = "";
+        /// <summary>The card over the picture while the Earth view opens (<see cref="Intro"/>): how long the wave took
+        /// to come, and how far.</summary>
+        public string IntroCard => string.IsNullOrEmpty(preset.far) ? Caption : $"{preset.far} later\n<size=50%>the wave has crossed {preset.far.Replace(" years", " light-years")} and reaches the Earth</size>";
         public readonly List<PlotRow> Rows = new();
         public int RowsVersion { get; private set; }
         /// <summary>In the Interferometer view, every detector's strain drawn in one strip, one over another (the
@@ -641,7 +643,7 @@ namespace Gwosc
             MakeRows();
             warp.Reset(From);
             // (The card that opens the Earth view is not shown again each time round a loop.)
-            Intro = stage == MergerStage.Earth && Application.isPlaying && !skipIntro ? 3.5f : 0f;
+            Intro = stage == MergerStage.Earth && Application.isPlaying && !skipIntro ? 4.5f : 0f;
             skipIntro = false;
             built = Key;
             RequestStrain();
@@ -655,7 +657,7 @@ namespace Gwosc
         /// <summary>The Merger view's scale, the same for every event: kilometres to a unit of the scene.</summary>
         public const float SourceKmPerUnit = 75f;
         /// <summary>How far the Merger view's camera stands, in units of the scene, for every event.</summary>
-        public const float SourceViewDistance = 26f;
+        public const float SourceViewDistance = 34f;
         /// <summary>The furthest apart a pair of black holes is at the start of the Merger view, in units of the scene.</summary>
         public const float StartUnits = 14f;
         /// <summary>A body's dent in the sheet, from its radius in units of the scene: as deep and as wide as 1.3 times
@@ -775,13 +777,13 @@ namespace Gwosc
                     }
                     Vector3 mean = Vector3.zero; foreach (var d in detectors) mean += d.Up;
                     Vector3 toCamera = (mean.normalized - 0.5f * Vector3.Dot(mean.normalized, Travel) * Travel + 0.25f * Vector3.up).normalized;
-                    ViewTarget = Vector3.zero; ViewDistance = 13f;
+                    ViewTarget = Vector3.zero; ViewDistance = 17f;
                     ViewYaw = Mathf.Atan2(-toCamera.x, -toCamera.z) * Mathf.Rad2Deg; ViewPitch = Mathf.Asin(toCamera.y) * Mathf.Rad2Deg;
                     break;
                 case MergerStage.Detector:
                     if (ns) { From = -0.036; To = 0.027; curve = SimTimeWarp.Curve((-0.036f, 0.0045f), (0.027f, 0.0045f)); }
                     else { From = -0.17; To = 0.045; curve = SimTimeWarp.Curve((-0.17f, 0.03f), (-0.03f, 0.03f), (-0.02f, 0.006f), (0.03f, 0.006f), (0.045f, 0.02f)); }
-                    ViewTarget = new Vector3(2.6f, -1.6f, 2.6f); ViewDistance = 24f; ViewYaw = 45f; ViewPitch = 36f;   // (aimed under the bench, so it stands above the strips)
+                    ViewTarget = new Vector3(2.6f, -1.6f, 2.6f); ViewDistance = 30f; ViewYaw = 45f; ViewPitch = 36f;   // (aimed under the bench, so it stands above the strips)
                     break;
                 default:
                     // From the last orbits, so the tones are seen to begin at the merger: there are none before it.
@@ -1642,22 +1644,10 @@ namespace Gwosc
 
         // ---- Waiting at the end of a view -------------------------------------------------------------------------------
 
-        float overSince = float.MaxValue, lastTouch = -1e6f;
-        Vector3 lastMouse;
-        /// <summary>The view is over and waits for the next one to be asked for (the bar's step on lit meanwhile).</summary>
-        public bool Waiting => Application.isPlaying && Finished && !loop && Intro <= 0f;
-        /// <summary>Seconds since the mouse or a key was last touched (an attract mode past <see cref="attractAfter"/>).</summary>
-        public float Untouched => Time.unscaledTime - lastTouch;
-
-        void Touched()
-        {
-            // (The mouse counted only over the picture: in the editor it is followed across the whole screen, and
-            // work in another window held the view for ever.)
-            var mouse = Input.mousePosition;
-            bool inside = mouse.x >= 0f && mouse.y >= 0f && mouse.x <= Screen.width && mouse.y <= Screen.height;
-            if ((inside && ((mouse - lastMouse).sqrMagnitude > 4f || Input.mouseScrollDelta.y != 0f)) || (Application.isFocused && Input.anyKey)) lastTouch = Time.unscaledTime;
-            lastMouse = mouse;
-        }
+        float overSince = float.MaxValue;
+        /// <summary>The view is over and waits for the next one to be asked for (the bar's step on lit meanwhile):
+        /// neither the views going round (<see cref="autoAdvance"/>) nor the view repeated (<see cref="loop"/>).</summary>
+        public bool Waiting => Application.isPlaying && Finished && !loop && !autoAdvance && Intro <= 0f;
 
         // ---- Which observatories are heard ------------------------------------------------------------------------------
 
@@ -1740,18 +1730,19 @@ namespace Gwosc
         void Update()
         {
             Rebuild();
-            if (Application.isPlaying) Touched();
-            if (!Waiting) overSince = float.MaxValue; else if (overSince == float.MaxValue) overSince = Time.unscaledTime;
+            bool over = Application.isPlaying && Finished && Intro <= 0f;
+            if (!over) overSince = float.MaxValue; else if (overSince == float.MaxValue) overSince = Time.unscaledTime;
             if (stage == MergerStage.Tones && Binary != null && ShownHash() != rowsShownHash) { MakeRows(); ToneView(); }
             if (Application.isPlaying && playing)
             {
                 if (Intro > 0f) Intro -= Time.unscaledDeltaTime;
                 else if (!Finished) { if (evenPace) warp.AdvanceEvenly(Time.unscaledDeltaTime * pace, EvenSpeed); else warp.Advance(Time.unscaledDeltaTime * pace); }
                 else if (loop) { skipIntro = true; Restart(); return; }
-                // (After the tones, the merger again: the story round and round. It stopped there.) A view over is
-                // held while someone is there, and goes on once nobody has touched the mouse or the keys for a while:
-                // it went on at once, while the animation was being looked at.
-                else if (autoAdvance && Time.unscaledTime - overSince >= attractHold && Time.unscaledTime - lastTouch >= attractAfter) { Next(); return; }
+                // (After the tones, the merger again: the story round and round. It stopped there.) With the views
+                // going round (the strip's loop button), a view over is held a few seconds so its end is seen, then
+                // the next; without, it stays (Waiting). (It waited while someone moved the mouse, an attract mode:
+                // with a hand on the mouse the next view never came.)
+                else if (autoAdvance && Time.unscaledTime - overSince >= attractHold) { Next(); return; }
             }
             Sing();
             Show();
