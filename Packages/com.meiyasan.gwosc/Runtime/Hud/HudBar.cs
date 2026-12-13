@@ -18,6 +18,8 @@ namespace Gwosc
         public const string BarClass = "hud-bar";
 
         public static readonly Color Ink = new Color(1f, 1f, 1f, 0.9f), Idle = new Color(0.19f, 0.21f, 0.26f, 0.95f), Lit = new Color(0.36f, 0.42f, 0.53f, 1f);
+        /// <summary>The colour of a button that asks to be pressed (<see cref="Beckon"/>): the step on, when the game waits for it.</summary>
+        public static readonly Color Call = new Color(1f, 0.82f, 0.3f, 1f);
 
         readonly Func<bool> playing, panelsShown, canBack;
         readonly Button back, play, on, panels;
@@ -64,6 +66,7 @@ namespace Gwosc
                 panels = Icon("hud", "Show the panels", showPanels, Panels);
                 Add(panels);
             }
+            foreach (VisualElement c in Children()) if (c is Button b) Hover(b);
             Refresh();
         }
 
@@ -80,7 +83,7 @@ namespace Gwosc
             s.borderLeftWidth = s.borderRightWidth = s.borderTopWidth = s.borderBottomWidth = 0;
             idle = HudSwitches.Idle; lit = HudSwitches.Lit;
             foreach (VisualElement c in Children())
-                if (c is Button b) { b.style.backgroundColor = idle; b.style.marginLeft = 2; b.style.marginRight = 2; }
+                if (c is Button b) { b.style.marginLeft = 2; b.style.marginRight = 2; Paint(b); }
             first = true;
             Refresh();
             return this;
@@ -106,7 +109,47 @@ namespace Gwosc
             wasPlaying = isPlaying; wasShown = isShown; wasBack = mayBack; first = false;
         }
 
-        void Tint(Button b, bool on) { b.style.backgroundColor = on ? lit : idle; }
+        // A button's state: lit or not, under the pointer, pressed, asking to be pressed. Its ground is drawn from all
+        // of them, so a hover shows on a lit button too. (The ground is an inline style, which a stylesheet's :hover
+        // does not override: the buttons showed nothing under the pointer or pressed.)
+        sealed class State { public bool lit, over, down, call; }
+
+        static State Of(Button b) => b.userData as State ?? (State)(b.userData = new State());
+
+        void Tint(Button b, bool on) { Of(b).lit = on; Paint(b); }
+
+        void Paint(Button b)
+        {
+            var st = Of(b);
+            Color ground = st.lit ? lit : idle;
+            if (st.down) ground = Color.Lerp(ground, Color.white, 0.32f);
+            else if (st.over && b.enabledInHierarchy) ground = Color.Lerp(ground, Color.white, 0.14f);
+            b.style.backgroundColor = ground;
+            var edge = st.call ? Call : Color.clear;
+            b.style.borderLeftColor = b.style.borderRightColor = b.style.borderTopColor = b.style.borderBottomColor = edge;
+            float width = st.call ? 2f : 0f;
+            b.style.borderLeftWidth = b.style.borderRightWidth = b.style.borderTopWidth = b.style.borderBottomWidth = width;
+            foreach (var c in b.Children()) c.MarkDirtyRepaint();
+        }
+
+        void Hover(Button b)
+        {
+            b.RegisterCallback<PointerEnterEvent>(_ => { Of(b).over = true; Paint(b); });
+            b.RegisterCallback<PointerLeaveEvent>(_ => { var st = Of(b); st.over = st.down = false; Paint(b); });
+            // (Trickle down: the button's own click handling stops the event before it bubbles back up.)
+            b.RegisterCallback<PointerDownEvent>(e => { if (e.button == 0) { Of(b).down = true; Paint(b); } }, TrickleDown.TrickleDown);
+            b.RegisterCallback<PointerUpEvent>(_ => { Of(b).down = false; Paint(b); }, TrickleDown.TrickleDown);
+            b.RegisterCallback<PointerCaptureOutEvent>(_ => { Of(b).down = false; Paint(b); });
+        }
+
+        /// <summary>The step on drawn in <see cref="Call"/> (its glyph and a ring), or as before: the game waits for it
+        /// (a view over, held until the player goes on or, left alone, until it goes on by itself).</summary>
+        public void Beckon(bool on)
+        {
+            if (this.on == null || Of(this.on).call == on) return;
+            Of(this.on).call = on;
+            Paint(this.on);
+        }
 
         /// <summary>A button of the game's own on the bar, drawn as the others are, put before the panels button
         /// (at the end where there is none): the player bar's camera and Learn buttons.</summary>
@@ -114,6 +157,7 @@ namespace Gwosc
         {
             var b = Icon(name, tip, click, draw);
             b.style.backgroundColor = idle;
+            Hover(b);
             if (panels != null) Insert(IndexOf(panels), b); else Add(b);
             return b;
         }
@@ -140,7 +184,11 @@ namespace Gwosc
             s.backgroundColor = Idle;
             var glyph = new VisualElement { pickingMode = PickingMode.Ignore };
             glyph.style.flexGrow = 1;
-            glyph.generateVisualContent += ctx => { var p = ctx.painter2D; p.fillColor = Ink; p.strokeColor = Ink; draw(p, glyph.contentRect); };
+            glyph.generateVisualContent += ctx =>
+            {
+                var ink = b.userData is State { call: true } ? Call : Ink;
+                var p = ctx.painter2D; p.fillColor = ink; p.strokeColor = ink; draw(p, glyph.contentRect);
+            };
             b.Add(glyph);
             return b;
         }

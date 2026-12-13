@@ -23,6 +23,9 @@ namespace Gwosc
         /// step of the game's time ("Step back", "Step on"). A game whose steps go from scene to scene says so here,
         /// its own player keeping the steps of its time.</summary>
         string StepTip(int direction) => null;
+        /// <summary>Whether the game waits for a step on now (a part of it over, held for the player): the bar's step on
+        /// is drawn in <see cref="HudBar.Call"/> while it does.</summary>
+        bool Beckons => false;
     }
 
     /// <summary>
@@ -265,6 +268,7 @@ namespace Gwosc
                 strip.Refresh();
                 strip.StepTips(transport?.StepTip(-1), transport?.StepTip(1));
                 best.style.display = view != null ? DisplayStyle.Flex : DisplayStyle.None;
+                strip.Beckon(transport != null && transport.Beckons);
                 // Learn: shown where the scene has a tour; lit while the tour is shown (Outreach shows it too).
                 var tour = HudLearn.Current;
                 learn.style.display = tour != null && showLearn ? DisplayStyle.Flex : DisplayStyle.None;
@@ -467,6 +471,10 @@ namespace Gwosc
             // (Set again when a HUD has changed it meanwhile: the bar has the last word, a kept panel stays.)
             var display = shown <= 0.001f ? DisplayStyle.None : DisplayStyle.Flex;
             if (applied.TryGetValue(e, out float was) && Mathf.Approximately(was, shown) && e.style.display == display) return;
+            // (But a part the HUD put away itself while the bar showed it (a handle for a menu that is open, a part of
+            // another view) stays away: shown again by the bar every frame, it stood over the HUD's own parts. The bar
+            // brings back what it put away, not more.)
+            if (shown > 0.001f && e.style.display == DisplayStyle.None && applied.TryGetValue(e, out float barHad) && barHad > 0.001f) { applied[e] = shown; return; }
             applied[e] = shown;
             // (Seen soon: it is the slide that brings a panel in, not a slow fade.)
             e.style.opacity = Mathf.Clamp01(shown * 3f);
