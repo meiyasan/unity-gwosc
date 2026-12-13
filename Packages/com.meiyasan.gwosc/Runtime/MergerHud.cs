@@ -266,7 +266,7 @@ namespace Gwosc
             panel.Add(live);
             // The pitch: for the ear (the octaves up that this event needs, 1 for two neutron stars), as it is, or doubled.
             var pitches = El("preset-row", "seg"); pitches.style.flexWrap = Wrap.Wrap;
-            int forEar = MergerDirector.AutoPitch(director.Binary?.PeakFrequency ?? MergerTone.SoftAbove);
+            int forEar = MergerDirector.AutoPitch(director.Binary?.PeakFrequency ?? MergerDirector.PeakBand);
             foreach (int p in new[] { 0, 1, 2, 4 })
             {
                 int k = p;

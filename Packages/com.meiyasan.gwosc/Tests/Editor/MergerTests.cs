@@ -285,7 +285,7 @@ namespace Gwosc.Tests
                 tone.Frequency = 9000f; tone.Loudness = 5f;
                 var shrill = new float[2 * 48000]; tone.Fill(shrill, 2, 48000);
                 loudest = 0f; for (int i = shrill.Length / 2; i < shrill.Length; i++) loudest = Mathf.Max(loudest, Mathf.Abs(shrill[i]));
-                Assert.LessOrEqual(loudest, MergerTone.Loudest * MergerTone.SoftAbove / MergerTone.Highest + 1e-3f, "held to 1.5 kHz and made quiet there");
+                Assert.LessOrEqual(loudest, MergerTone.Loudest * MergerTone.SoftAbove / MergerTone.Highest + 1e-3f, "held to the highest and made quiet there");
                 Assert.AreEqual(2 * (int)MergerTone.Highest / 2, Crossings(shrill, shrill.Length / 2, shrill.Length, 2), 60, "no higher than the highest");
                 tone.Loudness = 0f; var quiet = new float[2 * 48000]; tone.Fill(quiet, 2, 48000);
                 Assert.Less(Mathf.Abs(quiet[quiet.Length - 2]), 1e-4f);
@@ -321,6 +321,30 @@ namespace Gwosc.Tests
         }
 
         [Test]
+        public void ANoteHeldInTheSlowMotionIsMadeQuieterAndOneSweptIsNot()
+        {
+            Assert.AreEqual(MergerDirector.HeldShare, MergerDirector.HeldTarget(0f), 1e-6f, "held still");
+            Assert.AreEqual(1f, MergerDirector.HeldTarget(MergerDirector.SweepHeard), 1e-6f, "swept");
+            Assert.AreEqual(1f, MergerDirector.HeldTarget(10f), 1e-6f);
+            Assert.Less(MergerTone.Highest, 1200f, "two neutron stars are not heard as shrill as 1.5 kHz");
+            var go = new GameObject("Merger test") { hideFlags = HideFlags.DontSave };
+            try
+            {
+                var d = go.AddComponent<MergerDirector>();
+                foreach (var e in new[] { MergerEvent.GW150914, MergerEvent.GW170817 })
+                {
+                    d.Set(e, MergerStage.Source);
+                    double before = -0.01;
+                    // At its own speed the chirp sweeps by; in a slow motion of a thousandth it is held.
+                    Assert.Greater(d.Sweep(before, 1f), MergerDirector.SweepHeard, $"{e} at its own speed");
+                    Assert.Less(d.Sweep(before, 0.001f), 0.5f * MergerDirector.SweepHeard, $"{e} slowed a thousand times");
+                    Assert.Less(MergerDirector.HeldTarget(d.Sweep(before, 0.001f)), 0.75f, $"{e}: made quieter");
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
         public void TheDefaultSoundIsClearlyAudible()
         {
             var go = new GameObject("Merger test") { hideFlags = HideFlags.DontSave };
@@ -337,12 +361,13 @@ namespace Gwosc.Tests
                 (hertz, loudness) = d.SoundAt(0.0);
                 float atPeak = MergerTone.Safe(loudness, MergerTone.Heard(hertz));
                 Assert.That(atPeak, Is.InRange(0.18f, MergerTone.Loudest), "the peak");
-                // Every event's peak at least 0.09 of full scale (it was 0.03 for the quietest).
+                // Every event's peak at least 0.08 of full scale (it was 0.03 for the quietest; 0.09 before a high peak was
+                // made quieter from 500 Hz rather than 700, so as not to be shrill).
                 for (int i = 0; i < d.EventCount; i++)
                 {
                     d.PickAt(i);
                     (hertz, loudness) = d.SoundAt(0.0);
-                    Assert.GreaterOrEqual(MergerTone.Safe(loudness, MergerTone.Heard(hertz)), 0.09f, d.EventName);
+                    Assert.GreaterOrEqual(MergerTone.Safe(loudness, MergerTone.Heard(hertz)), 0.08f, d.EventName);
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(go); }

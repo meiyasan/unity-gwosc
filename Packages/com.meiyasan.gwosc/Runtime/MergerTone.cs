@@ -22,11 +22,13 @@ namespace Gwosc
         /// the signal to noise taken off under it: the default event peaked at -21 dB and started at -30, too faint.)</summary>
         public const float Loudest = 0.3f;
         /// <summary>Over this many hertz the tone is made quieter as it rises (by the same share), where the ear is
-        /// keenest and a pure tone most piercing; and it is never made higher than <see cref="Highest"/>.</summary>
-        public const float SoftAbove = 700f, Highest = 1500f;
+        /// keenest and a pure tone most piercing; and it is never made higher than <see cref="Highest"/>. (It was 700
+        /// and 1.5 kHz: held in the slow motion about the merger, a black hole's peak near 700 Hz and two neutron
+        /// stars' 1.2 to 1.5 kHz were shrill.)</summary>
+        public const float SoftAbove = 500f, Highest = 1000f;
 
         /// <summary>The pitch a wave's frequency is heard at: as it is up to <see cref="SoftAbove"/>, then rising as
-        /// its square root (two neutron stars end near 2 kHz, heard at about 1.2 kHz), never over <see cref="Highest"/>.</summary>
+        /// its square root (two neutron stars end near 2 kHz, heard at 1 kHz), never over <see cref="Highest"/>.</summary>
         public static float Heard(float hertz) => hertz <= SoftAbove ? hertz : Mathf.Min(Highest, SoftAbove * Mathf.Sqrt(hertz / SoftAbove));
 
         /// <summary>How loud a tone asked for at a loudness (0 to 1) and a pitch is made, of full scale: that share of

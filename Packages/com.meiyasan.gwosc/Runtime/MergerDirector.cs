@@ -1273,13 +1273,44 @@ namespace Gwosc
         /// when it is 0.</summary>
         public int HeardPitch => pitch > 0 ? pitch : Binary == null ? 1 : AutoPitch(Binary.PeakFrequency);
 
-        /// <summary>The octaves up (1 to 16 times) that bring a wave's peak between half <see cref="MergerTone.SoftAbove"/>
-        /// and it, where laptop speakers and the ear hear a pure tone: 1 when it is already over half.</summary>
+        /// <summary>The top of the band a wave's peak is brought into by <see cref="AutoPitch"/>, hertz: its peak between
+        /// half this and this.</summary>
+        public const float PeakBand = 700f;
+
+        /// <summary>The octaves up (1 to 16 times) that bring a wave's peak between half <see cref="PeakBand"/> and it,
+        /// where laptop speakers and the ear hear a pure tone: 1 when it is already over half.</summary>
         public static int AutoPitch(double peakHertz)
         {
             int k = 1;
-            while (k < 16 && peakHertz * k * 2.0 <= MergerTone.SoftAbove) k *= 2;
+            while (k < 16 && peakHertz * k * 2.0 <= PeakBand) k *= 2;
             return k;
+        }
+
+        /// <summary>A tone held: how quiet it is made, of what it would be, once its pitch hardly moves (the slow motion
+        /// about the merger, the ringing played slowly): -8 dB. A note held at the peak for seconds tires the ear where
+        /// the same note swept by in a fifth of a second does not.</summary>
+        public const float HeldShare = 0.4f;
+        /// <summary>The sweep, octaves a real second, from which a tone is heard as moving and is not made quieter.</summary>
+        public const float SweepHeard = 0.5f;
+        /// <summary>How fast the held share follows: down over about two seconds, back in a fifth of one.</summary>
+        public const float HeldDown = 0.5f, HeldUp = 5f;
+
+        /// <summary>The share the tone is given at a sweep of so many octaves a real second (<see cref="HeldShare"/> to 1).</summary>
+        public static float HeldTarget(float octavesASecond) => Mathf.Lerp(HeldShare, 1f, Mathf.Clamp01(octavesASecond / SweepHeard));
+
+        /// <summary>The share the tone has now, of its loudness (1 while it sweeps; down to <see cref="HeldShare"/> held).</summary>
+        public float Held => held;
+        float held = 1f;
+
+        /// <summary>How fast the heard pitch moves at a time, octaves a real second, at a speed of the clock (its seconds a real second).</summary>
+        public float Sweep(double t, float clockSpeed)
+        {
+            const double dt = 1e-4;
+            double f0 = Binary.Frequency(t - dt), f1 = Binary.Frequency(t + dt);
+            if (f0 <= 0.0 || f1 <= 0.0) return 0f;
+            float a = MergerTone.Heard(HeardPitch * (float)f0), b = MergerTone.Heard(HeardPitch * (float)f1);
+            if (a <= 0f || b <= 0f) return 0f;
+            return Mathf.Abs(Mathf.Log(b / a, 2f)) / (float)(2.0 * dt) * Mathf.Max(0f, clockSpeed);
         }
 
         /// <summary>How the loudness follows the strain: its share of the peak's to this power. (Followed as it is, the
@@ -1385,8 +1416,11 @@ namespace Gwosc
             else if (stage == MergerStage.Earth) { double first = Arrival[0]; foreach (double a in Arrival) first = System.Math.Min(first, a); at -= first; }
             bool on = soundAsItPlays && playing && !Finished && Intro <= 0f && Time.unscaledTime >= hushUntil;
             var (hertz, loudness) = SoundAt(at);
+            // Held in the slow motion, the tone eases down; swept, it is back at once.
+            float target = HeldTarget(Sweep(at, warp.Speed * pace)), dt = Time.unscaledDeltaTime;
+            held = Mathf.Lerp(held, target, 1f - Mathf.Exp(-(target < held ? HeldDown : HeldUp) * dt));
             tone.Frequency = hertz;
-            tone.Loudness = on ? loudness : 0f;
+            tone.Loudness = on ? loudness * held : 0f;
         }
 
         /// <summary>The tone that follows the picture (null before the first frame of Play).</summary>
@@ -1606,16 +1640,27 @@ namespace Gwosc
             // wave (drawn about 1e20 times too large to be seen at all).
             double reach = 1.5 * GwDetectors.EarthKm / GwBinary.LightKm;
             int lo = Mathf.CeilToInt((float)(Binary.Phase(t - reach) / (2.0 * System.Math.PI))), hi = Mathf.FloorToInt((float)(Binary.Phase(t + reach) / (2.0 * System.Math.PI)));
-            int stride = Mathf.Max(1, Mathf.CeilToInt(2f * (hi - lo + 1) / planes.Count)), used = 0;
+            // (Every stride-th crest, the stride a power of two and the crests its multiples: the same crests are drawn
+            // from one frame to the next. Counted from the first in reach, they changed every frame, and the rings jumped.)
+            int stride = Mathf.NextPowerOfTwo(Mathf.Max(1, Mathf.CeilToInt(2f * (hi - lo + 1) / planes.Count))), used = 0;
+            int firstCrest = Mathf.CeilToInt(lo / (float)stride) * stride;
             Polarisation(out Vector3 across, out Vector3 upward);
             const float radius = GlobeRadius * 1.5f;
             // The surface: at each slice the wave as it is there now (it passed the centre that long ago, or will).
             float half_ = 1.5f * GlobeRadius;
+            double sliceKm = 2.0 * half_ * kmPerUnit / TubeAlong;
             for (int i = 0; i <= TubeAlong; i++)
             {
                 float s = Mathf.Lerp(-half_, half_, i / (float)TubeAlong);
                 double when = t - s * kmPerUnit / GwBinary.LightKm;
                 float size = (float)(Binary.Amplitude(when) / Binary.PeakAmplitude), strain = (float)(Binary.Strain(when) / Binary.PeakAmplitude);
+                // A wave shorter than a few slices cannot be drawn by them: its crests and troughs are let go of (an even
+                // grey there), or they came out as a moire that jumped as the wave moved (two neutron stars near the merger,
+                // a wavelength of 200 km against slices of 60).
+                double hertz = Binary.Frequency(when);
+                float slices = hertz > 0.0 ? (float)(GwBinary.LightKm / hertz / sliceKm) : float.MaxValue;
+                float drawn = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 6f, slices));
+                strain *= drawn;
                 float stretch = 0.3f * strain, end = 1f - Mathf.Abs(s) / half_;
                 // In the colour of the signal's part there, as in the plots (inspiral, coalescence, ringing): lighter where
                 // the ring is wide across (a crest of the plus polarisation), darker where it is tall (a trough).
@@ -1634,7 +1679,7 @@ namespace Gwosc
                 }
             }
             tubeMesh.vertices = tubeVerts; tubeMesh.colors32 = tubeColours;
-            for (int k = lo; k <= hi && used + 1 < planes.Count; k += stride)
+            for (int k = firstCrest; k <= hi && used + 1 < planes.Count; k += stride)
             {
                 double crest = Binary.Crest(k);
                 for (int half = 0; half < 2; half++)
@@ -1712,7 +1757,7 @@ namespace Gwosc
             }
             if (Intro > 0f) Caption = $"{preset.far} later, the wave arrives at the Earth.";
             else if (reached == 0) Caption = "The wave moves at the speed of light. It stretches each ring in one direction, then in the other direction";
-            else if (reached < detectors.Count) Caption = $"{detectors[System.Array.IndexOf(Arrival, first)].Name} detects the wave first. Light takes {2.0 * GwDetectors.EarthKm / GwBinary.LightKm * 1000.0:0} ms to go across the Earth.";
+            else if (reached < detectors.Count) Caption = $"{detectors[System.Array.IndexOf(Arrival, first)].Name} detects the wave first. No delay exceeds {2.0 * GwDetectors.EarthKm / GwBinary.LightKm * 1000.0:0} ms, light across the Earth.";
             else if (gamma && t >= preset.gamma) Caption = $"Gamma rays arrive from the same source {preset.gamma:0.00} s after the peak of the wave.";
             else if (DirectionAssumed) Caption = "The catalogue does not give the direction of the source. The simulation shows the wave from directly above.";
             else
