@@ -26,7 +26,7 @@ namespace Gwosc
         VisualElement screen, panel, plots, canvas;
         Label speed, time, caption, card, legend, fetchNote, strainNote;
         // (The strip's side: what is shown, the story's caption over one line per row, a click on a line to hear that row.)
-        VisualElement aside, asideRows; string hearingShown = null;
+        VisualElement aside, asideRows, headTitle; string hearingShown = null;
         VisualElement bar; Button pause, loop, fast, names; readonly List<(Button button, string code)> speakers = new();
         Toggle namesToggle;
         // (The detectors to look through, on the strip's head in the Interferometer view; the Q-transform over the strip.)
@@ -125,7 +125,9 @@ namespace Gwosc
             // (Never hidden: the wave against time is what the merger is read by.)
             plots = El("panel", "plots", SimHudBar.KeepClass);
             var head = El("plot-head");
-            // (What the strip shows is said on its side, so the strips keep their height: the head holds the switches.)
+            // (Over the plot only, the side beside it from the top: the first row's name on the line of the switches,
+            // what the strip shows said on the side, so the strips keep their height.)
+            headTitle = El("plot-head-title"); head.Add(headTitle);
             head.Add(El("plot-head-space"));
             ifoBar = El("seg"); head.Add(ifoBar);
             var which = El("seg"); head.Add(which);
@@ -134,7 +136,6 @@ namespace Gwosc
             which.Add(strainButton); which.Add(qButton);
             try { panelWidth = Mathf.Max(MinPanelWidth, PlayerPrefs.GetFloat(WidthKey, panelWidth)); plotsHeight = PlayerPrefs.GetFloat(HeightKey, plotsHeight); plotsLeft = PlayerPrefs.GetFloat(LeftKey, plotsLeft); showQ = PlayerPrefs.GetInt(QKey, 0) == 1; if (Application.isPlaying) sceneNames = PlayerPrefs.GetInt(NamesKey, sceneNames ? 1 : 0) == 1; } catch { }
             bar = El("seg"); head.Add(bar);
-            plots.Add(head);
             // The Q-transform of the first strip, over the same span of time: the chirp climbing to the merger.
             spectro = El("spectro");
             PanelSvg.Paint(spectro, DrawSpectro);
@@ -154,7 +155,7 @@ namespace Gwosc
             asideRows = El("aside-rows"); aside.Add(asideRows);
             strainNote = Lbl("", "aside-note"); aside.Add(strainNote);
             var main = El("plot-main");
-            main.Add(spectro); main.Add(canvas);
+            main.Add(head); main.Add(spectro); main.Add(canvas);
             body.Add(aside); body.Add(main);
             plots.Add(body);
             screen.Add(plots);
@@ -902,14 +903,15 @@ namespace Gwosc
                 var row = director.Rows[i];
                 int k = i;
                 Color colour = row.detector >= 0 && row.detector < director.Detectors.Count ? MergerDirector.ColourOf(director.Detectors[row.detector]) : Color.white;
-                // On the row: its short name alone, in its colour (a click: hear it or not).
-                var tag = Lbl(row.code ?? Headed(row.title), "row-title");
-                tag.style.top = Length.Percent(i * 100f / n);
+                // On the row: its short name alone, in its colour (a click: hear it or not); the first row's on the
+                // head's line, beside the switches, where it was under them on the plot.
+                var tag = Lbl(row.code ?? Headed(row.title), i == 0 ? "head-row-title" : "row-title");
+                if (i > 0) tag.style.top = Length.Percent(i * 100f / n);
                 tag.style.color = colour;
                 tag.pickingMode = PickingMode.Position;
                 tag.tooltip = $"Sound of {row.code ?? "this row"}: on or off";
                 tag.RegisterCallback<PointerDownEvent>(ev => { if (ev.button != 0) return; director.ToggleRow(k); ev.StopPropagation(); });
-                canvas.Add(tag); rowTitles.Add(tag);
+                (i == 0 ? headTitle : canvas).Add(tag); rowTitles.Add(tag);
                 if (i > 0) continue;
                 foreach (var c in row.curves) if (!string.IsNullOrEmpty(c.name)) names.Append($"<color=#{ColorUtility.ToHtmlStringRGB(c.colour)}>{c.name}</color>   ");
             }
