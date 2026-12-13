@@ -386,10 +386,11 @@ namespace Gwosc
             else if (director.stage == MergerStage.Tones)
             {
                 panel.Add(Lbl("TONES", "section"));
-                // How they are laid out: a row read as a sum, or each over the full wave's sheet.
+                // How they are laid out: each on its sheet stacked over the full wave's, all on one sheet, or a row read as a sum.
                 var layout = El("preset-row", "seg");
-                layout.Add(Btn("In a row", !director.tonesOverlaid, () => { director.OverlayTones(false); Build(); }));
-                layout.Add(Btn("One sheet", director.tonesOverlaid, () => { director.OverlayTones(true); Build(); }));
+                layout.Add(Btn("Stacked", director.toneLayout == MergerToneLayout.Stack, () => { director.LayOutTones(MergerToneLayout.Stack); Build(); }));
+                layout.Add(Btn("One sheet", director.toneLayout == MergerToneLayout.Sheet, () => { director.LayOutTones(MergerToneLayout.Sheet); Build(); }));
+                layout.Add(Btn("In a row", director.toneLayout == MergerToneLayout.Row, () => { director.LayOutTones(MergerToneLayout.Row); Build(); }));
                 panel.Add(layout);
                 // Each tone of the list: shown or hidden, in its colour, and taken out with the cross.
                 var modes = director.toneModes ?? new List<MergerToneMode>();
@@ -475,7 +476,7 @@ namespace Gwosc
         string ToneKey()
         {
             if (director.stage != MergerStage.Tones || director.toneModes == null) return "";
-            var key = new System.Text.StringBuilder(director.tonesOverlaid ? "o" : "r");
+            var key = new System.Text.StringBuilder(director.toneLayout.ToString());
             foreach (var t in director.toneModes) if (t != null) key.Append(t.Name).Append(t.shown ? '+' : '-');
             return key.ToString();
         }

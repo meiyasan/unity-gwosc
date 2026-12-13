@@ -241,8 +241,8 @@
         },
         {
           "component": "MergerDirector",
-          "method": "tonesOverlaid",
-          "argument": "true"
+          "method": "toneLayout",
+          "argument": "Stack"
         },
         {
           "component": "MergerDirector",
