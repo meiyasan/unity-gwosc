@@ -42,6 +42,8 @@ namespace Gwosc
         bool sideShown = true;
         // (Under 380 the menu's rows were cut on the right: its buttons and lists do not wrap.)
         const float Margin = 18f, Gap = 72f, MinPanelWidth = 380f;
+        // (Beside the view tools down the left edge: the banner's least left.)
+        const float BesideTools = 76f;
         const string WidthKey = "Gwosc.Hud.PanelWidth", HeightKey = "Gwosc.Hud.PlotsHeight", LeftKey = "Gwosc.Hud.PlotsLeft", QKey = "Gwosc.Hud.ShowQ", NamesKey = "Gwosc.Hud.SceneNames";
         readonly List<Label> spectroLabels = new();
         Slider seek; Label seekValue;
@@ -488,13 +490,13 @@ namespace Gwosc
         void Transport()
         {
             bar.Clear();
-            pause = Icon("Pause or play (Space key)", () => { if (director.Finished) director.Restart(); else director.playing = !director.playing; }, (p, c, u) =>
-            {
             // The pace, the side menu's choice at hand: a turtle while the clock slows down about the merger, a
             // lightning bolt at one speed through the view; a press, the other. (Two buttons named as the side menu's
             // took the strip's width; before them an hourglass or two arrows read as a fast forward.)
             paceButton = Icon(PaceTip, () => director.evenPace = !director.evenPace, (p, c, u) => { if (director.evenPace) Lightning(p, c, u); else Turtle(p, c, u); });
             bar.Add(paceButton);
+            pause = Icon("Pause or play (Space key)", () => { if (director.Finished) director.Restart(); else director.playing = !director.playing; }, (p, c, u) =>
+            {
                 if (director.playing && !director.Finished) { Fill(p, c + new Vector2(-0.75f, -1f) * u, c + new Vector2(-0.2f, -1f) * u, c + new Vector2(-0.2f, 1f) * u, c + new Vector2(-0.75f, 1f) * u); Fill(p, c + new Vector2(0.2f, -1f) * u, c + new Vector2(0.75f, -1f) * u, c + new Vector2(0.75f, 1f) * u, c + new Vector2(0.2f, 1f) * u); }
                 else Fill(p, c + new Vector2(-0.7f, -1f) * u, c + new Vector2(1f, 0f) * u, c + new Vector2(-0.7f, 1f) * u);
             });
@@ -614,8 +616,6 @@ namespace Gwosc
             Fill(p, end + along * (radius * 0.75f), end + radial * (radius * 0.5f) - along * (radius * 0.1f), end - radial * (radius * 0.5f) - along * (radius * 0.1f));
         }
 
-        static void Speaker(HudPen p, Vector2 c, float u)
-            => Fill(p, c + new Vector2(-1.2f, -0.4f) * u, c + new Vector2(-0.75f, -0.4f) * u, c + new Vector2(-0.2f, -0.95f) * u, c + new Vector2(-0.2f, 0.95f) * u, c + new Vector2(-0.75f, 0.4f) * u, c + new Vector2(-1.2f, 0.4f) * u);
         string PaceTip => director.evenPace
             ? "Even speed: one speed through the whole view, the merger passes in a blink. Press: slow down at the merger"
             : "Slow at merger: the clock slows down about the merger, so it is seen. Press: one even speed";
@@ -641,6 +641,8 @@ namespace Gwosc
         static void Lightning(HudPen p, Vector2 c, float u)
             => Fill(p, c + new Vector2(0.32f, -1.15f) * u, c + new Vector2(-0.62f, 0.18f) * u, c + new Vector2(-0.04f, 0.18f) * u, c + new Vector2(-0.32f, 1.15f) * u, c + new Vector2(0.66f, -0.22f) * u, c + new Vector2(0.08f, -0.22f) * u);
 
+        static void Speaker(HudPen p, Vector2 c, float u)
+            => Fill(p, c + new Vector2(-1.2f, -0.4f) * u, c + new Vector2(-0.75f, -0.4f) * u, c + new Vector2(-0.2f, -0.95f) * u, c + new Vector2(-0.2f, 0.95f) * u, c + new Vector2(-0.75f, 0.4f) * u, c + new Vector2(-1.2f, 0.4f) * u);
 
         Button Btn(string text, bool on, Action click)
         {
@@ -734,6 +736,13 @@ namespace Gwosc
             if (side) { Rect sr = panel.layout; sideHandle.Place(new Rect(sr.xMax, sr.y, Mathf.Max(6f, pr.x - sr.xMax), sr.height)); }
             else sideHandle.Place(default, false);
             plotsHandle.Place(new Rect(pr.x, pr.y - 8f, pr.width, 8f));
+            // The banner (the menu away) begins where the strip under it does, as it is drawn: the bar brings the
+            // strip to the middle as the menu goes. One left edge for the two, never over the view tools.
+            if (!side && banner.resolvedStyle.display != DisplayStyle.None && !float.IsNaN(plots.worldBound.x))
+            {
+                float edge = Mathf.Max(BesideTools, Mathf.Round(plots.worldBound.xMin - screen.worldBound.xMin));
+                if (Mathf.Abs(banner.resolvedStyle.left - edge) > 0.5f) banner.style.left = edge;
+            }
             // (With the menu away, the strip's left edge has a handle of its own: wider or narrower.)
             if (side) stripHandle.Place(default, false); else stripHandle.Place(new Rect(pr.x - 10f, pr.y, 10f, pr.height));
             bool hasQ = director.Spectrogram != null;
@@ -744,6 +753,9 @@ namespace Gwosc
 
         // A click or a drag on it puts the clock there and pauses it, to look at that moment (the strip and the
         // Q-transform above it alike); Play (or Space) goes on from there.
+        // (Where the last press on a strip was, to tell a double click there.)
+        float pressedAt = float.NaN;
+
         void Scrubbable(VisualElement e)
         {
             e.RegisterCallback<PointerDownEvent>(ev =>
@@ -761,9 +773,6 @@ namespace Gwosc
             e.RegisterCallback<PointerUpEvent>(ev => { if (!scrubbing) return; scrubbing = false; e.ReleasePointer(ev.pointerId); });
             e.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
         }
-
-        // (Where the last press on a strip was, to tell a double click there.)
-        float pressedAt = float.NaN;
 
         // The Q-transform's picture, its frequencies named on the left, made again when the strips are.
         void Spectro()
