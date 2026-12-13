@@ -18,7 +18,7 @@ namespace Gwosc
         [SerializeField] StyleSheet styleSheet;
         [Tooltip("The straight views the turning view locks onto.")] public SimViewSnap snap = new();
         [Header("Shown")]
-        [Tooltip("The event's card at the top left (its name, time and parameters), while the side menu is put away.")] public bool eventCard = true;
+        [Tooltip("The event's card at the top left (its name, time and parameters), beside the side menu or on its own when the menu is put away.")] public bool eventCard = true;
         [Tooltip("The names on the scene: the black holes, the detectors, the interferometer's parts.")] public bool sceneNames = true;
 
         SimViewTools tools;
@@ -162,8 +162,11 @@ namespace Gwosc
             body.Add(aside); body.Add(main);
             plots.Add(body);
             screen.Add(plots);
-            card = Lbl("", "card"); screen.Add(card);
-            banner = El("banner", SimHudBar.KeepClass); banner.pickingMode = PickingMode.Ignore;   // (kept by the bar: it is shown when the bar has put the menu away)
+            // (Kept: the bar puts the HUD's parts away with its panels, and the card that opens the Earth view went with
+            // them, never seen.)
+            card = Lbl("", "card"); card.AddToClassList(SimHudBar.KeepClass); card.pickingMode = PickingMode.Ignore; screen.Add(card);
+            // (A panel of the bar's, with its Keep box, ticked at first: kept, it is shown when the bar has put the menu away.)
+            banner = El("banner", SimHudBar.KeepClass, SimHudBar.PanelClass); banner.pickingMode = PickingMode.Ignore;
             var top = El("banner-top");
             bannerName = Lbl("", "banner-name"); bannerWhen = Lbl("", "banner-when");
             top.Add(bannerName); top.Add(bannerWhen); banner.Add(top);
@@ -736,11 +739,14 @@ namespace Gwosc
             if (side) { Rect sr = panel.layout; sideHandle.Place(new Rect(sr.xMax, sr.y, Mathf.Max(6f, pr.x - sr.xMax), sr.height)); }
             else sideHandle.Place(default, false);
             plotsHandle.Place(new Rect(pr.x, pr.y - 8f, pr.width, 8f));
-            // The banner (the menu away) begins where the strip under it does, as it is drawn: the bar brings the
-            // strip to the middle as the menu goes. One left edge for the two, never over the view tools.
-            if (!side && banner.resolvedStyle.display != DisplayStyle.None && !float.IsNaN(plots.worldBound.x))
+            // The banner begins where the strip under it does, as it is drawn: the bar brings the strip to the middle
+            // as the menu goes. One left edge for the two, never over the view tools (beside the menu while it is out).
+            if (banner.resolvedStyle.display != DisplayStyle.None && !HudMovable.Placed(banner) && !float.IsNaN(plots.worldBound.x))
             {
                 float edge = Mathf.Max(BesideTools, Mathf.Round(plots.worldBound.xMin - screen.worldBound.xMin));
+                var strip = tools?.Strip;
+                if (side && strip != null && strip.resolvedStyle.display != DisplayStyle.None && !float.IsNaN(strip.worldBound.xMax) && strip.worldBound.yMin < banner.worldBound.yMax)
+                    edge = Mathf.Max(edge, Mathf.Round(strip.worldBound.xMax - screen.worldBound.xMin + 12f));
                 if (Mathf.Abs(banner.resolvedStyle.left - edge) > 0.5f) banner.style.left = edge;
             }
             // (With the menu away, the strip's left edge has a handle of its own: wider or narrower.)
@@ -900,12 +906,13 @@ namespace Gwosc
         // (The strips are titled by their recording alone: the event is named by the banner, or by the side menu.)
         static string Headed(string title) => title;
 
-        // The banner at the top left while the side menu (which names the event) is put away: the event and its time
-        // in UTC, large, and under it the parameter estimate in use.
+        // The banner at the top left: the event and its time in UTC, large, and under it the parameter estimate in
+        // use. Shown with the side menu too, beside it: it was only while the menu was away, so once its Keep box was
+        // cleared the bar hid it with the menu and nothing showed it again to tick the box back.
         void Banner()
         {
             // (Not while Learn is open: the tour's step is where the banner would be.)
-            bool show = !sideShown && eventCard && !HudLearn.Active;
+            bool show = eventCard && !HudLearn.Active;
             banner.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
             if (!show) return;
             // (Made again only when what it says changes.)

@@ -221,7 +221,10 @@ namespace Gwosc
                     bool side = e == tools || at.width < 0.4f * box.width && at.height > 0.4f * box.height;
                     if (!side) continue;
                     bool kept = e.ClassListContains(KeepClass);
-                    if (at.center.x < box.center.x) { inL = Mathf.Max(inL, at.xMax); if (kept) keptL = Mathf.Max(keptL, at.xMax); }
+                    // (The view tools stay, at the view's edge once the panel they stand by is away.)
+                    if (e == tools && at.center.x < box.center.x) { inL = Mathf.Max(inL, at.xMax); keptL = Mathf.Max(keptL, ToolsBesidePanel(root, tools) ? box.xMin + ToolsMargin + at.width : at.xMax); }
+                    else if (e == tools) { inR = Mathf.Min(inR, at.xMin); keptR = Mathf.Min(keptR, ToolsBesidePanel(root, tools) ? box.xMax - ToolsMargin - at.width : at.xMin); }
+                    else if (at.center.x < box.center.x) { inL = Mathf.Max(inL, at.xMax); if (kept) keptL = Mathf.Max(keptL, at.xMax); }
                     else { inR = Mathf.Min(inR, at.xMin); if (kept) keptR = Mathf.Min(keptR, at.xMin); }
                     any = true;
                 }
@@ -339,6 +342,7 @@ namespace Gwosc
                 var tools = root.Q(ToolsName); if (tools != null) parts.Add(tools);
                 foreach (var e in parts)
                 {
+                    if (e == tools) continue;
                     // (Kept, or a menu: where it lies, with any slide it had taken off.)
                     if (e.ClassListContains(KeepClass) || e.ClassListContains(MenuClass))
                     {
@@ -358,26 +362,64 @@ namespace Gwosc
                     float least = Mathf.Min(Mathf.Min(toLeft, toRight), Mathf.Min(toTop, toFoot));
                     Vector2 want = least == toLeft ? new Vector2(-(toLeft + 24f), 0f) : least == toRight ? new Vector2(toRight + 24f, 0f)
                         : least == toTop ? new Vector2(0f, -(toTop + 24f)) : new Vector2(0f, toFoot + 24f);
-                    // (The view tools go with the side panel they stand beside, by as much: one piece.)
-                    if (e == tools)
-                        foreach (var p in parts)
-                        {
-                            if (p == tools || !pushed.TryGetValue(p, out var with) || p.ClassListContains(KeepClass)) continue;
-                            var beside = p.worldBound; beside.position -= with;
-                            if (beside.width <= 0.6f * box.width && beside.center.x < box.center.x == at.center.x < box.center.x && Mathf.Abs(at.xMin - beside.xMax) < 40f) { want = new Vector2(-(beside.xMax - box.xMin + 24f), 0f); break; }
-                        }
-                    want *= left; want = new Vector2(Mathf.Round(want.x), Mathf.Round(want.y));
-                    if (want == had && pushed.ContainsKey(e)) continue;
-                    // (A panel the HUD itself moves by a translate, a strip centred by -50% of its width, keeps it:
-                    // the slide is added to it.)
-                    if (!pushed.ContainsKey(e)) own[e] = (e.style.translate, Own(e));
-                    pushed[e] = want;
-                    var mine = own.TryGetValue(e, out var o) ? o : (new StyleTranslate(StyleKeyword.Null), Vector2.zero);
-                    if (want == Vector2.zero) e.style.translate = mine.Item1;
-                    else { var by = mine.Item2 + want; e.style.translate = new Translate(by.x, by.y); }
+                    Push(e, had, want * left);
+                }
+                // The view tools stay on the screen whatever the bar shows: as the side panel they stand by goes, they
+                // go with it as far as the view's edge, and come back with it.
+                if (tools != null && tools.worldBound.width > 0f)
+                {
+                    pushed.TryGetValue(tools, out var had);
+                    if (float.IsNaN(had.x) || float.IsNaN(had.y)) had = Vector2.zero;
+                    var at = tools.worldBound; at.position -= had;
+                    if (float.IsNaN(at.x) || float.IsNaN(at.width)) continue;
+                    Vector2 want = Vector2.zero;
+                    if (BesidePanel(tools, at, parts, box))
+                        want = at.center.x < box.center.x ? new Vector2(-(at.xMin - box.xMin - ToolsMargin), 0f) : new Vector2(box.xMax - ToolsMargin - at.xMax, 0f);
+                    Push(tools, had, want * left);
                 }
             }
             if (pushed.Count > 200) { pushed.Clear(); own.Clear(); }
+        }
+
+        // A part slid out by so much (rounded to whole points), on top of its own translate.
+        void Push(VisualElement e, Vector2 had, Vector2 want)
+        {
+            want = new Vector2(Mathf.Round(want.x), Mathf.Round(want.y));
+            if (want == had && pushed.ContainsKey(e)) return;
+            // (A panel the HUD itself moves by a translate, a strip centred by -50% of its width, keeps it: the slide
+            // is added to it.)
+            if (!pushed.ContainsKey(e)) own[e] = (e.style.translate, Own(e));
+            pushed[e] = want;
+            var mine = own.TryGetValue(e, out var o) ? o : (new StyleTranslate(StyleKeyword.Null), Vector2.zero);
+            if (want == Vector2.zero) e.style.translate = mine.Item1;
+            else { var by = mine.Item2 + want; e.style.translate = new Translate(by.x, by.y); }
+        }
+
+        /// <summary>How far from the view's edge the view tools stand once the side panel they stand by is away, in points.</summary>
+        public const float ToolsMargin = 12f;
+
+        // Whether the view tools stand by a side panel the bar hides (not kept): narrow, on their side of the view,
+        // its edge within 40 points of theirs. Where it lies, the bar's slide taken off.
+        bool BesidePanel(VisualElement tools, Rect at, List<VisualElement> parts, Rect box)
+        {
+            bool onLeft = at.center.x < box.center.x;
+            foreach (var p in parts)
+            {
+                if (p == tools || p.ClassListContains(KeepClass) || p.ClassListContains(MenuClass) || p.resolvedStyle.display == DisplayStyle.None) continue;
+                var beside = p.worldBound;
+                if (pushed.TryGetValue(p, out var with) && !float.IsNaN(with.x)) beside.position -= with;
+                if (float.IsNaN(beside.x) || beside.width <= 0f || beside.width > 0.6f * box.width || beside.center.x < box.center.x != onLeft) continue;
+                if (onLeft ? Mathf.Abs(at.xMin - beside.xMax) < 40f : Mathf.Abs(beside.xMin - at.xMax) < 40f) return true;
+            }
+            return false;
+        }
+
+        bool ToolsBesidePanel(VisualElement root, VisualElement tools)
+        {
+            var box = root.worldBound; var at = tools.worldBound;
+            if (pushed.TryGetValue(tools, out var by) && !float.IsNaN(by.x)) at.position -= by;
+            var parts = root.Query(className: PanelClass).ToList();
+            return !float.IsNaN(at.x) && BesidePanel(tools, at, parts, box);
         }
 
         // A wide panel that is kept (a strip along the foot, set aside for the side panel) comes to the middle of
@@ -412,26 +454,63 @@ namespace Gwosc
         public const string PanelClass = "panel", KeepBox = "hud-keep-box";
 
         // A small box at the foot of a panel, with "Keep" by it: ticked, the panel is kept when the panels are
-        // hidden (remembered for the scene). A panel the HUD itself marks as kept starts ticked.
+        // hidden (remembered for the scene). A panel the HUD itself marks as kept starts ticked. Ticked, the box is
+        // filled in the HUD's gold with a dark check; the row is dim until the pointer is over it.
+        /// <summary>What a panel's Keep and place are remembered by: its name, else its first class of its own (not
+        /// the panel's, the Keep's or one of Unity's), else its number among the HUD's panels.</summary>
+        public static string PanelName(VisualElement panel, int index)
+        {
+            if (!string.IsNullOrEmpty(panel.name)) return panel.name;
+            foreach (var c in panel.GetClasses())
+                if (c != PanelClass && c != KeepClass && c != HudMovable.FoldedClass && !c.StartsWith("unity-")) return c;
+            return index.ToString();
+        }
+
         void AddKeepBox(VisualElement panel, string key)
         {
             bool kept = PlayerPrefs.GetInt(key, panel.ClassListContains(KeepClass) ? 1 : 0) != 0;
             panel.EnableInClassList(KeepClass, kept);
-            var row = new VisualElement { name = KeepBox, tooltip = "Keep this panel shown when the panels are hidden" };
+            var row = new VisualElement { name = KeepBox };
             var s = row.style;
-            s.position = Position.Absolute; s.right = 10; s.bottom = 6; s.flexDirection = FlexDirection.Row; s.alignItems = Align.Center; s.opacity = 0.6f;
-            var box = new VisualElement();
+            s.position = Position.Absolute; s.right = 10; s.bottom = 7; s.flexDirection = FlexDirection.Row; s.alignItems = Align.Center;
+            s.paddingLeft = s.paddingRight = 4; s.paddingTop = s.paddingBottom = 2;
+            s.borderTopLeftRadius = s.borderTopRightRadius = s.borderBottomLeftRadius = s.borderBottomRightRadius = 6;
+            var box = new VisualElement { pickingMode = PickingMode.Ignore };
             var b = box.style;
-            b.width = 14; b.height = 14; b.marginRight = 5;
+            b.width = 16; b.height = 16; b.marginRight = 6;
             b.borderLeftWidth = b.borderRightWidth = b.borderTopWidth = b.borderBottomWidth = 1.5f;
-            b.borderLeftColor = b.borderRightColor = b.borderTopColor = b.borderBottomColor = new Color(1f, 1f, 1f, 0.8f);
-            b.borderTopLeftRadius = b.borderTopRightRadius = b.borderBottomLeftRadius = b.borderBottomRightRadius = 3;
+            b.borderTopLeftRadius = b.borderTopRightRadius = b.borderBottomLeftRadius = b.borderBottomRightRadius = 4;
+            // (The check: a short stroke down and a long one up, in the panel's dark.)
+            box.generateVisualContent += ctx =>
+            {
+                if (!panel.ClassListContains(KeepClass)) return;
+                var r = box.contentRect; var p = ctx.painter2D;
+                p.strokeColor = KeepInk; p.lineWidth = 2.2f; p.lineCap = LineCap.Round; p.lineJoin = LineJoin.Round;
+                p.BeginPath();
+                p.MoveTo(new Vector2(r.xMin + r.width * 0.2f, r.yMin + r.height * 0.52f));
+                p.LineTo(new Vector2(r.xMin + r.width * 0.42f, r.yMin + r.height * 0.74f));
+                p.LineTo(new Vector2(r.xMin + r.width * 0.82f, r.yMin + r.height * 0.28f));
+                p.Stroke();
+            };
             var label = new Label("Keep") { pickingMode = PickingMode.Ignore };
-            label.style.fontSize = 12; label.style.color = new Color(1f, 1f, 1f, 0.85f);
+            label.style.fontSize = 12; label.style.unityFontStyleAndWeight = FontStyle.Bold;
             label.style.marginLeft = label.style.marginRight = label.style.marginTop = label.style.marginBottom = 0;
             label.style.paddingLeft = label.style.paddingRight = label.style.paddingTop = label.style.paddingBottom = 0;
-            void Show() => box.style.backgroundColor = panel.ClassListContains(KeepClass) ? new Color(1f, 1f, 1f, 0.85f) : new Color(0f, 0f, 0f, 0f);
+            bool over = false;
+            void Show()
+            {
+                bool on = panel.ClassListContains(KeepClass);
+                var edge = on ? KeepGold : new Color(1f, 1f, 1f, over ? 0.9f : 0.55f);
+                box.style.backgroundColor = on ? KeepGold : new Color(1f, 1f, 1f, over ? 0.08f : 0f);
+                box.style.borderLeftColor = box.style.borderRightColor = box.style.borderTopColor = box.style.borderBottomColor = edge;
+                label.style.color = on ? new Color(KeepGold.r, KeepGold.g, KeepGold.b, over ? 1f : 0.85f) : new Color(1f, 1f, 1f, over ? 0.9f : 0.6f);
+                row.style.backgroundColor = over ? new Color(1f, 1f, 1f, 0.06f) : new Color(0f, 0f, 0f, 0f);
+                row.tooltip = on ? "Kept: this panel stays shown when the panels are hidden. Click: hidden with them" : "Click: keep this panel shown when the panels are hidden";
+                box.MarkDirtyRepaint();
+            }
             Show();
+            row.RegisterCallback<PointerEnterEvent>(_ => { over = true; Show(); });
+            row.RegisterCallback<PointerLeaveEvent>(_ => { over = false; Show(); });
             row.RegisterCallback<ClickEvent>(e =>
             {
                 bool now = !panel.ClassListContains(KeepClass);
@@ -442,6 +521,9 @@ namespace Gwosc
             row.Add(box); row.Add(label);
             panel.hierarchy.Add(row);
         }
+
+        // (The Keep box's colours: the HUD's gold, and the dark of its check.)
+        static readonly Color KeepGold = new(0.95f, 0.76f, 0.31f), KeepInk = new(0.07f, 0.08f, 0.11f);
 
         // A HUD shown or hidden: all of it, or, where a part of it is to be kept, everything but that part and what
         // holds it.
@@ -527,30 +609,14 @@ namespace Gwosc
                 if (!learning && shown != null && shown.resolvedStyle.display != DisplayStyle.None) menu = true;
             }
             if (bar == null && huds.Count > 0 && huds[0].panelSettings != null) Make(huds[0]);
-            // The view tools go with the side panel they stand by: kept with it when it is kept (they slid away from
-            // a kept panel, the only thing the panels button seemed to do), and gone with it otherwise.
+            // The view tools are always there (hidden with the panel beside them, the view could no longer be turned
+            // or framed): kept, so the bar never fades them; Slide brings them to the view's edge as the panel goes.
             foreach (var hud in huds)
             {
-                var root = hud.rootVisualElement;
-                var tools = root?.Q(ToolsName);
-                if (tools == null) continue;
-                var box = root.worldBound;
-                if (box.width <= 0f || box.height <= 0f) continue;
-                // (A side panel kept: a narrow one, as the tools' own panel is (a strip along the top is wide). Measured where the
-                // panel lies, not where the tools are: hidden, they have no size.)
-                bool keep = false;
-                foreach (var panel in root.Query(className: PanelClass).ToList())
-                {
-                    if (panel == tools || !panel.ClassListContains(KeepClass) || panel.ClassListContains(MenuClass)) continue;
-                    var side = panel.worldBound;
-                    if (side.width > 0f && side.width < 0.4f * box.width) { keep = true; break; }
-                }
-                if (tools.ClassListContains(KeepClass) != keep)
-                {
-                    tools.EnableInClassList(KeepClass, keep);
-                    // (Back where it lies, shown, when kept: the slide and the fade it had are taken off.)
-                    if (keep) { pushed.Remove(tools); tools.style.translate = own.TryGetValue(tools, out var mine) ? mine.Item1 : new StyleTranslate(StyleKeyword.Null); applied.Remove(tools); tools.style.opacity = StyleKeyword.Null; tools.style.display = StyleKeyword.Null; }
-                }
+                var tools = hud.rootVisualElement?.Q(ToolsName);
+                if (tools == null || tools.ClassListContains(KeepClass)) continue;
+                tools.AddToClassList(KeepClass);
+                applied.Remove(tools); tools.style.opacity = StyleKeyword.Null; tools.style.display = StyleKeyword.Null;
             }
             // Each panel of a HUD has its Keep box: ticked, the panel stays when the others are hidden.
             foreach (var hud in huds)
@@ -564,9 +630,12 @@ namespace Gwosc
                     if (panel.ClassListContains(MenuClass) || panel.hierarchy.childCount == 0) continue;
                     bool has = false;
                     foreach (var child in panel.hierarchy.Children()) if (child.name == KeepBox) { has = true; break; }
-                    if (!has) AddKeepBox(panel, $"{KeepKey}.{gameObject.scene.name}.{hud.name}.{index}");
+                    // (Remembered by the panel's own name, so a panel added to a HUD does not take the place, and
+                    // the Keep, of the one that had its number before: a banner made a panel came in unkept so.)
+                    string which = PanelName(panel, index);
+                    if (!has) AddKeepBox(panel, $"{KeepKey}.{gameObject.scene.name}.{hud.name}.{which}");
                     // (And it is its user's to place: dragged by its ground, folded to a tab by a double click.)
-                    HudMovable.Attach(panel, $"{HudMovable.Key}.{gameObject.scene.name}.{hud.name}.{index}");
+                    HudMovable.Attach(panel, $"{HudMovable.Key}.{gameObject.scene.name}.{hud.name}.{which}");
                 }
             }
         }
@@ -667,7 +736,13 @@ namespace Gwosc
             sign = 1f;
             if (shownDims != 3 || Turner() == null) return -1;
             var r = axes.contentRect; var c = r.center; float len = r.width * AxisReach;
-            if ((at - c).magnitude < 9f) return Turner().CanIso ? 6 : -1;
+            if ((at - c).magnitude < 9f)
+            {
+                // (An axis along the line of sight has its end's disc over the middle: a click there is on that end,
+                // the one toward the eye, so a second click on +y gives -y. Iso is then the 3D badge's.)
+                for (int i = 0; i < 3; i++) if (Mathf.Abs(axisAt[i].z) > 0.95f) { sign = Mathf.Sign(axisAt[i].z); return sign > 0f ? i : i + 3; }
+                return Turner().CanIso ? 6 : -1;
+            }
             int best = -1; float bestD = TipRadius + 4f, bestDepth = float.MinValue;
             for (int i = 0; i < 3; i++)
             {
@@ -685,7 +760,7 @@ namespace Gwosc
 
         IHudViewTurn Turner()
         {
-            foreach (var m in turners) if (m != null && m.isActiveAndEnabled) return (IHudViewTurn)m;
+            foreach (var m in turners) if (m != null && m.isActiveAndEnabled && ((IHudViewTurn)m).TurnsView) return (IHudViewTurn)m;
             return null;
         }
 
@@ -707,8 +782,12 @@ namespace Gwosc
             if (t == null || end < 0) return false;
             if (end == 6) return ToggleIso();
             var axis = end % 3 == 0 ? Vector3.right : end % 3 == 1 ? Vector3.up : Vector3.forward;
-            // From that end toward the middle: the + end of x is seen from +x, looking along -x.
-            t.LookAlong(end < 3 ? -axis : axis);
+            // From that end toward the middle: the + end of x is seen from +x, looking along -x. Clicked again once
+            // the view is there (its end under the eye), from the other end: +y, then -y.
+            var look = end < 3 ? -axis : axis;
+            var cam = Camera.main;
+            if (cam != null && Vector3.Dot(cam.transform.forward, look) > 0.97f) look = -look;
+            t.LookAlong(look);
             return true;
         }
 
@@ -893,6 +972,8 @@ namespace Gwosc
         bool CanIso { get; }
         /// <summary>Orthographic (iso) or perspective.</summary>
         bool Iso { get; set; }
+        /// <summary>Whether it has the view now (a lesson behind Learn, closed: no, the scene's own camera has it).</summary>
+        bool TurnsView => true;
     }
 
 

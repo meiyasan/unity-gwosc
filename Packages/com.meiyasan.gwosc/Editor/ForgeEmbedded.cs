@@ -8,7 +8,7 @@ namespace Gwosc.Editor
         public const string Package = "com.meiyasan.gwosc";
         public const string ToolkitVersion = "0.7.0";
         public const string Features = "playerbar";
-        public const string Stamp = "fd48422fd4b5eb4175cd0bdb6e0eede1";
+        public const string Stamp = "53d8088eadf77e23abf3afdc47f87a14";
     }
 }
 #endif
