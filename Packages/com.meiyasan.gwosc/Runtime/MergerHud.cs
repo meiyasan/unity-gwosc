@@ -1100,7 +1100,10 @@ namespace Gwosc
             string zero = director.stage == MergerStage.Source || director.stage == MergerStage.Tones ? "From the coalescence time." : "From the coalescence time, as seen at the centre of the Earth.";
             if (zeroNote != null && zeroNote.text != zero) zeroNote.text = zero;
             if (caption.text != director.Caption) caption.text = director.Caption;
-            if (strainNote.text != director.StrainNote) { strainNote.text = director.StrainNote; strainNote.style.display = string.IsNullOrEmpty(director.StrainNote) ? DisplayStyle.None : DisplayStyle.Flex; }
+            // (What is known of the recordings, only where the strip shows them: at the Earth and in an observatory.
+            // In the Source and Tones views the strip is the model, and the note read as if it were recorded.)
+            string strain = director.stage == MergerStage.Earth || director.stage == MergerStage.Detector ? director.StrainNote : "";
+            if (strainNote.text != strain) { strainNote.text = strain; strainNote.style.display = string.IsNullOrEmpty(strain) ? DisplayStyle.None : DisplayStyle.Flex; }
             Hearing();
             card.text = director.Intro > 0f ? director.IntroCard : "";
             canvas.MarkDirtyRepaint();
