@@ -1293,8 +1293,14 @@ namespace Gwosc
 
         // The first row's Q-transform: from where a window of Q cycles still fits in the strip (16 Hz at the least)
         // to 1 kHz (2 kHz for neutron stars, whose wave climbs higher), and under half the data's own rate.
+        // In Play it is worked out off the main thread and its picture made when it is done (SpectrogramLanding): it
+        // took some 280 ms on a fast Mac (the best Q of nine, then the picture), made again for every recording
+        // GWOSC sent, three for GW170817, and the scene stood still that long, seconds on a slower computer. Only
+        // the last asked for is shown (spectrogramAsked); out of Play (the tests) it is made at once.
+        int spectrogramAsked;
         void MakeSpectrogram()
         {
+            spectrogramAsked++;
             if (Spectrogram != null) { if (Application.isPlaying) Destroy(Spectrogram); else DestroyImmediate(Spectrogram); Spectrogram = null; }
             if (Rows.Count == 0 || Rows[0].signal == null) return;
             var row = Rows[0];
@@ -1308,11 +1314,32 @@ namespace Gwosc
                 var c = row.curves[0];
                 high = Mathf.Min(high, 0.45f * (c.x.Length - 1) / Mathf.Max(1e-6f, c.x[c.x.Length - 1] - c.x[0]));
             }
-            SpectrogramQ = (float)QTransform.BestQ(row.signal, row.xMin, row.xMax, high, LowFor);
-            float low = (float)LowFor(SpectrogramQ);
-            if (high <= low * 2f) return;
-            SpectrogramLow = low; SpectrogramHigh = high;
-            Spectrogram = QTransform.Picture(QTransform.Amplitude(row.signal, row.xMin, row.xMax, 320, low, high, 80, SpectrogramQ));
+            var signal = row.signal;
+            double from = row.xMin, to = row.xMax;
+            SpectrogramWork Work()
+            {
+                double q = QTransform.BestQ(signal, from, to, high, LowFor);
+                float low = (float)LowFor(q);
+                return new SpectrogramWork { q = (float)q, low = low, high = high, amplitude = high <= low * 2f ? null : QTransform.Amplitude(signal, from, to, 320, low, high, 80, q) };
+            }
+            if (!Application.isPlaying || !isActiveAndEnabled) { Land(Work()); return; }
+            StartCoroutine(SpectrogramLanding(System.Threading.Tasks.Task.Run(Work), spectrogramAsked));
+        }
+
+        sealed class SpectrogramWork { public float q, low, high; public float[,] amplitude; }
+
+        System.Collections.IEnumerator SpectrogramLanding(System.Threading.Tasks.Task<SpectrogramWork> work, int asked)
+        {
+            while (!work.IsCompleted) yield return null;
+            if (asked == spectrogramAsked && !work.IsFaulted && !work.IsCanceled) Land(work.Result);
+        }
+
+        void Land(SpectrogramWork done)
+        {
+            SpectrogramQ = done.q;
+            if (done.amplitude == null) return;
+            SpectrogramLow = done.low; SpectrogramHigh = done.high;
+            Spectrogram = QTransform.Picture(done.amplitude);
         }
 
         /// <summary>A tone of the last view shown or hidden.</summary>
